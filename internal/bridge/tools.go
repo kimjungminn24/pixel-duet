@@ -340,7 +340,7 @@ func (b *bridge) viewSprite(ctx context.Context, req *mcp.CallToolRequest, in sp
 	if len(frames) > 1 {
 		text := fmt.Sprintf("sprite %s  %dx%d  %d frames, left to right  %s\nfirst frame:\n%s",
 			in.Name, s.W, s.H, len(frames), canvas.AbsPath(path), s)
-		return pictureResult(text, canvas.Strip(frames), canvas.Palette), nil, nil
+		return stripResult(text, frames, canvas.Palette), nil, nil
 	}
 	text := fmt.Sprintf("sprite %s  %dx%d  %s\n%s", in.Name, s.W, s.H, canvas.AbsPath(path), s)
 	return pictureResult(text, s, canvas.Palette), nil, nil
@@ -453,5 +453,5 @@ func (b *bridge) viewFrames(ctx context.Context, req *mcp.CallToolRequest, in an
 	}
 	text := fmt.Sprintf("%d frames at %d fps, left to right and then down, a black line between them. "+
 		"You are on frame %d.\n", film.Count, film.FPS, film.Current)
-	return pictureResult(text, canvas.Strip(frames), pal), nil, nil
+	return stripResult(text, frames, pal), nil, nil
 }

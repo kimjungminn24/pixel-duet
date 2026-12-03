@@ -170,6 +170,14 @@ func textResult(s string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}
 }
 
+func stripResult(text string, frames []*canvas.Canvas, pal []canvas.RGB) *mcp.CallToolResult {
+	strip := canvas.Strip(frames)
+	return &mcp.CallToolResult{Content: []mcp.Content{
+		&mcp.TextContent{Text: text},
+		&mcp.ImageContent{Data: canvas.RenderPNG(strip, pal, canvas.StripScale(strip)), MIMEType: "image/png"},
+	}}
+}
+
 func pictureResult(text string, c *canvas.Canvas, pal []canvas.RGB) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{
 		&mcp.TextContent{Text: text},

@@ -33,6 +33,11 @@ func Strip(frames []*Canvas) *Canvas {
 	return out
 }
 
+// StripScale lets a strip run wider than a single canvas, or six frames come back too small to judge a foot.
+func StripScale(strip *Canvas) int {
+	return min(8, max(2, 1536/max(strip.W, strip.H)))
+}
+
 func gifPalette(pal []RGB) color.Palette {
 	out := make(color.Palette, len(pal))
 	out[0] = color.NRGBA{}
