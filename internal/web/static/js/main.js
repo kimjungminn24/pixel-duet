@@ -1,4 +1,4 @@
-import { state, setGrid } from "./state.js";
+import { state, setGrid, applyRuns } from "./state.js";
 import { connect, send } from "./api.js";
 import { draw, initCanvas } from "./canvas.js";
 import { initTools, clearUndo } from "./tools.js";
@@ -89,6 +89,7 @@ showLabels();
 
 connect({
   state: showState,
+  patch: (m) => { applyRuns(m.runs); draw(); },
   log: (m) => renderLog(m.entries),
   palette: (m) => setPalette(m.colors),
   speed: (m) => { speed.value = m.ms; speedLabel.textContent = describeSpeed(m.ms); },

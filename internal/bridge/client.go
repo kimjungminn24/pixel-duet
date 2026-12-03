@@ -28,6 +28,14 @@ func (d *hubConn) ensure() error {
 		return fmt.Errorf("cannot reach the pixelduet server at %s (start it with: pixelduet serve): %w", d.addr, err)
 	}
 	d.conn, d.r, d.w = conn, bufio.NewReader(conn), bufio.NewWriter(conn)
+	// Quiet, so nothing piles up unread between tool calls and the next state read is the one get asked for.
+	if err := d.send("hello quiet"); err == nil {
+		_, err = proto.AwaitResult(d.r)
+	}
+	if err != nil {
+		d.drop()
+		return fmt.Errorf("the pixelduet server at %s did not answer: %w", d.addr, err)
+	}
 	return nil
 }
 

@@ -1,4 +1,4 @@
-import { state, digitAt } from "./state.js";
+import { state, digitAt, paintCells } from "./state.js";
 import { send, sendStroke } from "./api.js";
 import { cv, cellOf, draw, setPanMode } from "./canvas.js";
 import { lineCells, shapeCells, floodCells } from "./geometry.js";
@@ -30,9 +30,16 @@ function remember(pts) {
   }
 }
 
+// Painted here first and sent after, so the brush never waits on the server.
+function paintNow(color, pts) {
+  paintCells(color, pts);
+  sendStroke(color, pts);
+  draw();
+}
+
 function paint(color, pts) {
   remember(pts);
-  sendStroke(color, pts);
+  paintNow(color, pts);
 }
 
 function endGesture() {
@@ -48,7 +55,7 @@ export function undo() {
     if (!byPrev.has(prev)) byPrev.set(prev, []);
     byPrev.get(prev).push([x, y]);
   }
-  for (const [prev, pts] of byPrev) sendStroke(prev, pts);
+  for (const [prev, pts] of byPrev) paintNow(prev, pts);
 }
 
 export function clearUndo() {
@@ -99,8 +106,11 @@ function onPointerDown(ev) {
       break;
     case "fill":
       if (digitAt(...cell) !== color) {
-        remember(floodCells(state.cells, state.w, state.h, ...cell));
+        const patch = floodCells(state.cells, state.w, state.h, ...cell);
+        remember(patch);
+        paintCells(color, patch);
         send(`fill ${cell[0]} ${cell[1]} ${color}`);
+        draw();
       }
       break;
     case "pick":

@@ -2,6 +2,7 @@ package proto
 
 import (
 	"bufio"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -80,5 +81,20 @@ func TestStrokeRoundTrip(t *testing.T) {
 	}
 	if _, err := ParsePoints(nil); err == nil {
 		t.Fatal("a stroke with no points was accepted")
+	}
+}
+
+func TestPatchSurvivesTheWire(t *testing.T) {
+	runs := []canvas.Run{{X: 3, Y: 0, Cells: []uint8{1, 0, 32}}, {X: 0, Y: 7, Cells: []uint8{9}}}
+	r := bufio.NewReader(strings.NewReader(EncodePatch(runs) + "ok\n"))
+	m, err := ReadMessage(r)
+	if err != nil || m.Kind != MsgPatch {
+		t.Fatalf("message = %+v, %v", m, err)
+	}
+	if !reflect.DeepEqual(m.Runs, runs) {
+		t.Fatalf("runs = %+v, want %+v", m.Runs, runs)
+	}
+	if res, err := AwaitResult(r); err != nil || res != "ok" {
+		t.Fatalf("the reply after a patch = %q, %v", res, err)
 	}
 }

@@ -76,36 +76,45 @@ func (h *Hub) clientCount() int {
 	return len(h.clients)
 }
 
-// broadcastLocked runs under h.mu so pushes arrive in state order; send never blocks.
+// broadcastLocked runs under h.mu so pushes arrive in state order; push never blocks.
 func (h *Hub) broadcastLocked(msg string) {
 	for c := range h.clients {
-		c.send(msg)
+		if !c.quiet.Load() {
+			c.push(msg)
+		}
 	}
 }
 
-func (h *Hub) pushState() {
+// commit runs change under the lock, replies to c, then pushes. One critical section keeps
+// pushes in state order, and the caller never sees the state its own command caused first.
+func (h *Hub) commit(c *client, change func() (push string, err error)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.broadcastLocked(proto.EncodeState(h.canvas, h.paused))
+	push, err := change()
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	c.reply("ok")
+	if push != "" {
+		h.broadcastLocked(push)
+	}
 }
 
-func (h *Hub) pushLog() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.broadcastLocked(proto.EncodeLog(h.log))
+func (h *Hub) stateLocked() string {
+	return proto.EncodeState(h.canvas, h.paused)
 }
 
-func (h *Hub) pushPalette() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.broadcastLocked(proto.EncodePalette(h.palette))
-	h.broadcastLocked(proto.EncodeState(h.canvas, h.paused))
-}
-
-func (h *Hub) pushSpeed() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.broadcastLocked(proto.EncodeSpeed(h.delay))
+// canvasPushLocked is the shorter of a patch from before and the full state; empty when nothing changed.
+func (h *Hub) canvasPushLocked(before *canvas.Canvas) string {
+	runs := canvas.Diff(before, h.canvas)
+	if len(runs) == 0 {
+		return ""
+	}
+	if patch := proto.EncodePatch(runs); len(patch) < len(h.canvas.Cells) {
+		return patch
+	}
+	return h.stateLocked()
 }
 
 // greet sends a client the full state; palette first so the state can be painted.
@@ -113,32 +122,17 @@ func (h *Hub) greet(c *client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c.send(proto.EncodePalette(h.palette))
-	c.send(proto.EncodeState(h.canvas, h.paused))
+	c.send(h.stateLocked())
 	c.send(proto.EncodeLog(h.log))
 	c.send(proto.EncodeSpeed(h.delay))
 }
 
-func (h *Hub) setColor(i int, c canvas.RGB) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+func (h *Hub) setColorLocked(i int, c canvas.RGB) error {
 	if i < 1 || i >= len(h.palette) {
 		return fmt.Errorf("color index %d is out of range (1-%d)", i, len(h.palette)-1)
 	}
 	h.palette[i] = c
 	return nil
-}
-
-// resize starts over on a blank canvas; palette, log and pause carry on.
-func (h *Hub) resize(n int) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.canvas = canvas.NewCanvas(n, n)
-}
-
-func (h *Hub) setDelay(d time.Duration) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.delay = max(0, min(d, maxDelay))
 }
 
 func (h *Hub) getDelay() time.Duration {
@@ -147,9 +141,7 @@ func (h *Hub) getDelay() time.Duration {
 	return h.delay
 }
 
-func (h *Hub) setPaused(p bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+func (h *Hub) setPausedLocked(p bool) {
 	if p == h.paused {
 		return
 	}
@@ -243,11 +235,24 @@ func (h *Hub) say(who, text string) {
 	h.broadcastLocked(proto.EncodeLog(h.log))
 }
 
-// applyDraw runs one drawing command and returns the number of changed pixels.
-func (h *Hub) applyDraw(fields []string, fromView bool) (int, error) {
+// draw runs one drawing command for c, then replies and pushes what changed.
+func (h *Hub) draw(c *client, fields []string, ho proto.Handoff) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	before := h.canvas.Clone()
+	n, err := h.applyDrawLocked(fields, c.view)
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	c.reply(proto.OKLine(n, ho))
+	if push := h.canvasPushLocked(before); push != "" {
+		h.broadcastLocked(push)
+	}
+}
 
+// applyDrawLocked returns the number of changed pixels.
+func (h *Hub) applyDrawLocked(fields []string, fromView bool) (int, error) {
 	n, box := 0, canvas.EmptyBox()
 	switch cmd, args := fields[0], fields[1:]; cmd {
 	case "set":

@@ -16,7 +16,7 @@ func NewCanvas(w, h int) *Canvas {
 	return &Canvas{W: w, H: h, Cells: make([]uint8, w*h)}
 }
 
-func (c *Canvas) clone() *Canvas {
+func (c *Canvas) Clone() *Canvas {
 	return &Canvas{W: c.W, H: c.H, Cells: append([]uint8(nil), c.Cells...)}
 }
 
@@ -197,3 +197,64 @@ func (b *Box) Union(o Box) {
 }
 
 func (b Box) String() string { return fmt.Sprintf("%d,%d-%d,%d", b.X0, b.Y0, b.X1, b.Y1) }
+
+// Run is a horizontal strip of cells starting at (X,Y).
+type Run struct {
+	X, Y  int
+	Cells []uint8
+}
+
+func (r Run) Digits() string {
+	b := make([]byte, len(r.Cells))
+	for i, c := range r.Cells {
+		b[i] = digits[c]
+	}
+	return string(b)
+}
+
+// ParseDigits is the inverse of Run.Digits.
+func ParseDigits(s string) ([]uint8, error) {
+	cells := make([]uint8, len(s))
+	for i := 0; i < len(s); i++ {
+		d := strings.IndexByte(digits, s[i])
+		if d < 0 {
+			return nil, fmt.Errorf("%q is not a palette digit", s[i])
+		}
+		cells[i] = uint8(d)
+	}
+	return cells, nil
+}
+
+// Diff returns what turns old into cur: per changed row, one run from its first changed cell to its last.
+// Canvases of different sizes have no diff.
+func Diff(old, cur *Canvas) []Run {
+	if old.W != cur.W || old.H != cur.H {
+		return nil
+	}
+	var runs []Run
+	for y := 0; y < cur.H; y++ {
+		a, b := old.Cells[y*cur.W:(y+1)*cur.W], cur.Cells[y*cur.W:(y+1)*cur.W]
+		x0, x1 := 0, cur.W-1
+		for x0 <= x1 && a[x0] == b[x0] {
+			x0++
+		}
+		for x1 > x0 && a[x1] == b[x1] {
+			x1--
+		}
+		if x0 <= x1 {
+			runs = append(runs, Run{x0, y, append([]uint8(nil), b[x0:x1+1]...)})
+		}
+	}
+	return runs
+}
+
+// Apply writes runs onto the canvas; cells that fall outside it are skipped.
+func (c *Canvas) Apply(runs []Run) {
+	for _, r := range runs {
+		for i, col := range r.Cells {
+			if c.in(r.X+i, r.Y) && ValidColor(int(col)) {
+				c.Cells[r.Y*c.W+r.X+i] = col
+			}
+		}
+	}
+}

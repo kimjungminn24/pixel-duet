@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kimjungminn24/pixel-duet/internal/canvas"
@@ -16,25 +18,61 @@ import (
 
 const DefaultAddr = "127.0.0.1:7777"
 
-// client is one connection; all writes go through out so one goroutine owns the socket.
+// maxQueuedPushes is how far behind a client may fall before pushes are dropped for a fresh greeting.
+const maxQueuedPushes = 64
+
+// client is one connection; all writes go through queue so one goroutine owns the socket.
 type client struct {
-	out    chan string
-	view   bool // edits as a person; never held by a pause
-	mu     sync.Mutex
-	closed bool
+	view  bool        // edits as a person; never held by a pause
+	quiet atomic.Bool // asked for no pushes
+
+	mu      sync.Mutex
+	queue   []string
+	pushes  int  // pushes waiting in queue
+	lagging bool // a push was dropped, so the client is owed a full greeting
+	closed  bool
+	wake    chan struct{}
 }
 
-// send drops the message if the client is behind; the next state push is complete anyway.
-func (c *client) send(msg string) {
+func newClient() *client { return &client{wake: make(chan struct{}, 1)} }
+
+// send queues a message the client is waiting for; it is never dropped.
+func (c *client) send(msg string) { c.enqueue(msg, false) }
+
+// push queues a message nobody asked for. A client too far behind loses it, and every
+// push after it, because a patch is only good against the state before it.
+func (c *client) push(msg string) { c.enqueue(msg, true) }
+
+func (c *client) enqueue(msg string, push bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
 		return
 	}
+	if push {
+		if c.lagging || c.pushes >= maxQueuedPushes {
+			c.lagging = true
+			return
+		}
+		c.pushes++
+	}
+	c.queue = append(c.queue, msg)
 	select {
-	case c.out <- msg:
+	case c.wake <- struct{}{}:
 	default:
 	}
+}
+
+// take empties the queue. caughtUp means pushes were dropped and the client has now read
+// everything else, so it is time to greet it again.
+func (c *client) take() (batch []string, caughtUp, closed bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	batch, c.queue, c.pushes = c.queue, nil, 0
+	if len(batch) == 0 && c.lagging {
+		c.lagging, caughtUp = false, true
+	}
+	return batch, caughtUp, c.closed
 }
 
 func (c *client) reply(line string) { c.send(line + "\n") }
@@ -44,9 +82,10 @@ func (c *client) fail(err error) { c.reply("err " + err.Error()) }
 func (c *client) close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.closed {
-		c.closed = true
-		close(c.out)
+	c.closed = true
+	select {
+	case c.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -79,21 +118,15 @@ func (h *Hub) Serve(ln net.Listener) error {
 
 func (h *Hub) serveConn(conn net.Conn) {
 	defer conn.Close()
-	c := &client{out: make(chan string, 8)}
+	c := newClient()
 	h.add(c)
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		w := bufio.NewWriter(conn)
-		for msg := range c.out {
-			if _, err := w.WriteString(msg); err != nil {
-				return
-			}
-			if err := w.Flush(); err != nil {
-				return
-			}
-		}
+		// A dead socket must also end the reader, or its replies would queue forever.
+		defer conn.Close()
+		h.write(c, conn)
 	}()
 
 	h.greet(c)
@@ -106,12 +139,34 @@ func (h *Hub) serveConn(conn net.Conn) {
 		h.handle(c, strings.TrimSpace(line))
 	}
 
-	// remove closes c.out, which is what ends the writer goroutine.
+	// remove closes c, which is what ends the writer goroutine.
 	h.remove(c)
 	<-done
 }
 
-// handle replies before pushing, so a caller never sees the state its own command caused first.
+// write drains c's queue to the socket until c closes or the socket fails.
+func (h *Hub) write(c *client, conn net.Conn) {
+	w := bufio.NewWriter(conn)
+	for {
+		batch, caughtUp, closed := c.take()
+		switch {
+		case caughtUp:
+			h.greet(c)
+		case len(batch) > 0:
+			for _, msg := range batch {
+				w.WriteString(msg)
+			}
+			if w.Flush() != nil {
+				return
+			}
+		case closed:
+			return
+		default:
+			<-c.wake
+		}
+	}
+}
+
 func (h *Hub) handle(c *client, line string) {
 	fields := strings.Fields(line)
 	if len(fields) == 0 {
@@ -120,7 +175,8 @@ func (h *Hub) handle(c *client, line string) {
 	cmd, args := fields[0], fields[1:]
 	switch cmd {
 	case "hello":
-		c.view = len(args) > 0 && args[0] == "view"
+		c.view = slices.Contains(args, "view")
+		c.quiet.Store(slices.Contains(args, "quiet"))
 		c.reply("ok")
 	case "get":
 		h.greet(c)
@@ -134,38 +190,38 @@ func (h *Hub) handle(c *client, line string) {
 		note, waited := h.awaitNote()
 		c.reply("ok" + proto.OKTail(proto.Handoff{Waited: waited, Note: note}))
 	case "pause", "resume":
-		h.setPaused(cmd == "pause")
-		c.reply("ok")
-		h.pushState()
+		h.commit(c, func() (string, error) {
+			h.setPausedLocked(cmd == "pause")
+			return h.stateLocked(), nil
+		})
 	case "size":
-		n, err := parseSize(args)
-		if err != nil {
-			c.fail(err)
-			return
-		}
-		h.resize(n)
-		c.reply("ok")
-		h.pushState()
+		// Starts over on a blank canvas; palette, log and pause carry on.
+		h.commit(c, func() (string, error) {
+			n, err := parseSize(args)
+			if err != nil {
+				return "", err
+			}
+			h.canvas = canvas.NewCanvas(n, n)
+			return h.stateLocked(), nil
+		})
 	case "setcolor":
-		i, col, err := parseSetColor(args)
-		if err == nil {
-			err = h.setColor(i, col)
-		}
-		if err != nil {
-			c.fail(err)
-			return
-		}
-		c.reply("ok")
-		h.pushPalette()
+		// The state follows the palette so every viewer repaints with it.
+		h.commit(c, func() (string, error) {
+			i, col, err := parseSetColor(args)
+			if err == nil {
+				err = h.setColorLocked(i, col)
+			}
+			return proto.EncodePalette(h.palette) + h.stateLocked(), err
+		})
 	case "speed":
-		d, err := parseDelay(args)
-		if err != nil {
-			c.fail(err)
-			return
-		}
-		h.setDelay(d)
-		c.reply("ok")
-		h.pushSpeed()
+		h.commit(c, func() (string, error) {
+			d, err := parseDelay(args)
+			if err != nil {
+				return "", err
+			}
+			h.delay = max(0, min(d, maxDelay))
+			return proto.EncodeSpeed(h.delay), nil
+		})
 	case "set", "stroke", "fill", "clear":
 		h.handleDraw(c, fields)
 	default:
@@ -183,13 +239,7 @@ func (h *Hub) handleDraw(c *client, fields []string) {
 		}
 		time.Sleep(h.getDelay())
 	}
-	n, err := h.applyDraw(fields, c.view)
-	if err != nil {
-		c.fail(err)
-		return
-	}
-	c.reply(proto.OKLine(n, ho))
-	h.pushState()
+	h.draw(c, fields, ho)
 }
 
 func textAfter(line, cmd string) string {

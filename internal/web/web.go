@@ -44,34 +44,25 @@ func Handler(addr, sprites string) http.Handler {
 	if err != nil {
 		panic(err)
 	}
+	hub := &hubConn{addr: addr}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(pages))
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		serveEvents(w, r, addr)
 	})
 	mux.HandleFunc("GET /snapshot", func(w http.ResponseWriter, r *http.Request) {
-		serveSnapshot(w, addr)
+		serveSnapshot(w, hub)
 	})
 	mux.HandleFunc("POST /cmd", func(w http.ResponseWriter, r *http.Request) {
-		serveCmd(w, r, addr)
+		serveCmd(w, r, hub)
 	})
 	mux.HandleFunc("POST /save", func(w http.ResponseWriter, r *http.Request) {
-		serveSave(w, r, addr, sprites)
+		serveSave(w, r, hub, sprites)
 	})
 	mux.HandleFunc("GET /gallery", func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, canvas.AbsPath(sprites))
 	})
 	return http.NewCrossOriginProtection().Handler(mux)
-}
-
-// dialHub opens a one-shot connection with a deadline; view commands are never held.
-func dialHub(addr string) (net.Conn, *bufio.Reader, error) {
-	conn, err := net.DialTimeout("tcp", addr, cmdTimeout)
-	if err != nil {
-		return nil, nil, err
-	}
-	conn.SetDeadline(time.Now().Add(cmdTimeout))
-	return conn, bufio.NewReader(conn), nil
 }
 
 type (
@@ -81,6 +72,15 @@ type (
 		H      int    `json:"h"`
 		Paused bool   `json:"paused"`
 		Grid   string `json:"grid"`
+	}
+	patchEvent struct {
+		Type string     `json:"type"`
+		Runs []patchRun `json:"runs"`
+	}
+	patchRun struct {
+		X     int    `json:"x"`
+		Y     int    `json:"y"`
+		Cells string `json:"cells"` // digits, rightward from x,y
 	}
 	logEvent struct {
 		Type    string       `json:"type"`
@@ -104,6 +104,12 @@ func eventOf(m proto.Message) any {
 	switch m.Kind {
 	case proto.MsgState:
 		return stateEvent{"state", m.Canvas.W, m.Canvas.H, m.Paused, m.Canvas.String()}
+	case proto.MsgPatch:
+		runs := make([]patchRun, len(m.Runs))
+		for i, r := range m.Runs {
+			runs[i] = patchRun{r.X, r.Y, r.Digits()}
+		}
+		return patchEvent{"patch", runs}
 	case proto.MsgLog:
 		entries := make([]logMessage, len(m.Entries))
 		for i, e := range m.Entries {
@@ -162,14 +168,8 @@ func serveEvents(w http.ResponseWriter, r *http.Request, addr string) {
 	}
 }
 
-func serveSnapshot(w http.ResponseWriter, addr string) {
-	conn, br, err := dialHub(addr)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	defer conn.Close()
-	c, _, err := proto.AwaitState(br)
+func serveSnapshot(w http.ResponseWriter, hub *hubConn) {
+	c, paused, err := hub.state()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -177,10 +177,11 @@ func serveSnapshot(w http.ResponseWriter, addr string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(struct {
-		W    int    `json:"w"`
-		H    int    `json:"h"`
-		Grid string `json:"grid"`
-	}{c.W, c.H, c.String()})
+		W      int    `json:"w"`
+		H      int    `json:"h"`
+		Paused bool   `json:"paused"`
+		Grid   string `json:"grid"`
+	}{c.W, c.H, paused, c.String()})
 }
 
 type saveRequest struct {
@@ -203,7 +204,7 @@ func readSaveRequest(r *http.Request, body []byte) (saveRequest, error) {
 	return req, nil
 }
 
-func serveSave(w http.ResponseWriter, r *http.Request, addr, sprites string) {
+func serveSave(w http.ResponseWriter, r *http.Request, hub *hubConn, sprites string) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, saveBodyMax))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -221,13 +222,7 @@ func serveSave(w http.ResponseWriter, r *http.Request, addr, sprites string) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	conn, br, err := dialHub(addr)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	defer conn.Close()
-	c, _, err := proto.AwaitState(br)
+	c, _, err := hub.state()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -241,7 +236,7 @@ func serveSave(w http.ResponseWriter, r *http.Request, addr, sprites string) {
 }
 
 // serveCmd forwards one line as a view client.
-func serveCmd(w http.ResponseWriter, r *http.Request, addr string) {
+func serveCmd(w http.ResponseWriter, r *http.Request, hub *hubConn) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, cmdBodyMax))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -252,22 +247,12 @@ func serveCmd(w http.ResponseWriter, r *http.Request, addr string) {
 		http.Error(w, "empty command", http.StatusBadRequest)
 		return
 	}
+	// A second line would leave a second reply on the shared connection.
 	if strings.ContainsAny(line, "\r\n") {
 		http.Error(w, "one command per request", http.StatusBadRequest)
 		return
 	}
-	conn, br, err := dialHub(addr)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	defer conn.Close()
-	fmt.Fprintf(conn, "hello view\n%s\n", line)
-	if _, err := proto.AwaitResult(br); err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	res, err := proto.AwaitResult(br)
+	res, err := hub.cmd(line)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return

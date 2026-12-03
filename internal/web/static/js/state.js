@@ -14,7 +14,7 @@ export const DEFAULT_PALETTE = [null,
 export const state = {
   w: 32,
   h: 32,
-  grid: "",                        // digit rows as sent by the server
+  loaded: false,                   // true once the server has sent a canvas
   cells: new Uint8Array(32 * 32),  // palette index per pixel, row-major
   paused: false,
   palette: [...DEFAULT_PALETTE],
@@ -35,8 +35,33 @@ export function setGrid(w, h, grid) {
   }
   state.w = w;
   state.h = h;
-  state.grid = grid;
   state.cells = cells;
+  state.loaded = true;
+}
+
+// The canvas as digit rows, the form sprite files are saved in.
+export function gridText() {
+  let text = "";
+  for (let y = 0; y < state.h; y++) {
+    for (let x = 0; x < state.w; x++) text += DIGITS[state.cells[y * state.w + x]];
+    text += "\n";
+  }
+  return text;
+}
+
+// A patch from the server: each run is digits going right from x,y.
+export function applyRuns(runs) {
+  for (const { x, y, cells } of runs) {
+    for (let i = 0; i < cells.length; i++) {
+      if (inCanvas(x + i, y)) state.cells[y * state.w + x + i] = Math.max(0, DIGITS.indexOf(cells[i]));
+    }
+  }
+}
+
+export function paintCells(color, pts) {
+  for (const [x, y] of pts) {
+    if (inCanvas(x, y)) state.cells[y * state.w + x] = color;
+  }
 }
 
 export function inCanvas(x, y) {
