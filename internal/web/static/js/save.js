@@ -1,4 +1,4 @@
-import { state, SPRITE_NAME } from "./state.js";
+import { state, gridText, SPRITE_NAME } from "./state.js";
 import { galleryPath, saveToGallery } from "./api.js";
 import { showStatus } from "./status.js";
 import { t } from "./i18n.js";
@@ -41,11 +41,11 @@ async function saveToFolder(name) {
     if (e.name !== "NotFoundError") throw e;
   }
   if (exists && !confirm(t("save.overwrite", { file: fileName }))) return null;
-  if (!state.grid) throw new Error(t("save.notConnected"));
+  if (!state.loaded) throw new Error(t("save.notConnected"));
   const file = await folderHandle.getFileHandle(fileName, { create: true });
   const writer = await file.createWritable();
   try {
-    await writer.write(state.grid);
+    await writer.write(gridText());
     await writer.close();
   } catch (e) {
     await writer.abort().catch(() => {});

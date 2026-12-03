@@ -19,6 +19,20 @@ let panMode = false;
 let spacePan = false;
 let panStart = null;
 let scale = 16;
+let frame = 0;
+let laidOut = "";
+
+// One image pixel per cell; paint scales it up onto the visible canvas.
+const cellsCanvas = document.createElement("canvas");
+const cellsCtx = cellsCanvas.getContext("2d");
+let image = null;
+let pixels = null;
+
+// Packed the way a Uint32Array over ImageData reads it: alpha, blue, green, red.
+function packed(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return (0xff000000 | (n & 0xff) << 16 | (n & 0xff00) | n >>> 16) >>> 0;
+}
 
 const clampZoom = (v) => Math.max(0, Math.min(MAX_ZOOM, v));
 
@@ -34,19 +48,40 @@ function fitToBoard() {
   zoomValue.textContent = Math.round(width / w * 100) + "%";
 }
 
+// Any number of changes between two frames cost one repaint.
 export function draw() {
-  fitToBoard();
+  frame ||= requestAnimationFrame(() => { frame = 0; paint(); });
+}
+
+function paint() {
   const { w, h, cells, palette, preview } = state;
+  if (laidOut !== w + "x" + h) {
+    laidOut = w + "x" + h;
+    fitToBoard();
+  }
   scale = Math.max(2, Math.floor(BACKING / Math.max(w, h)));
-  cv.width = w * scale;
-  cv.height = h * scale;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = cells[y * w + x];
-      ctx.fillStyle = i > 0 ? palette[i] : CHECKER[((x >> 1) + (y >> 1)) % 2];
-      ctx.fillRect(x * scale, y * scale, scale, scale);
+  // Assigning a canvas size clears it and reallocates, so only when it really changed.
+  if (cv.width !== w * scale || cv.height !== h * scale) {
+    cv.width = w * scale;
+    cv.height = h * scale;
+  }
+  if (!image || image.width !== w || image.height !== h) {
+    cellsCanvas.width = w;
+    cellsCanvas.height = h;
+    image = cellsCtx.createImageData(w, h);
+    pixels = new Uint32Array(image.data.buffer);
+  }
+  const colors = palette.map((c) => (c ? packed(c) : 0));
+  const checker = CHECKER.map(packed);
+  for (let y = 0, k = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, k++) {
+      const i = cells[k];
+      pixels[k] = i > 0 ? colors[i] : checker[((x >> 1) + (y >> 1)) % 2];
     }
   }
+  cellsCtx.putImageData(image, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(cellsCanvas, 0, 0, cv.width, cv.height);
   if (preview) {
     ctx.globalAlpha = 0.6;
     ctx.fillStyle = preview.color > 0 ? palette[preview.color] : CHECKER[0];
@@ -88,6 +123,7 @@ function changeZoom(value) {
   const ry = (b.top + board.clientHeight / 2 - before.top) / before.height;
   fitZoom = false;
   zoom.value = clampZoom(value);
+  fitToBoard();
   draw();
   const after = cv.getBoundingClientRect();
   board.scrollLeft += after.left + rx * after.width - b.left - board.clientWidth / 2;
@@ -140,7 +176,7 @@ export function initCanvas() {
   zoom.oninput = () => changeZoom(Number(zoom.value));
   document.getElementById("zoomIn").onclick = () => changeZoom(Number(zoom.value) + ZOOM_STEP);
   document.getElementById("zoomOut").onclick = () => changeZoom(Number(zoom.value) - ZOOM_STEP);
-  document.getElementById("zoomFit").onclick = () => { fitZoom = true; board.scrollTo(0, 0); draw(); };
+  document.getElementById("zoomFit").onclick = () => { fitZoom = true; board.scrollTo(0, 0); fitToBoard(); draw(); };
   panBtn.onclick = togglePanMode;
 
   // Capture phase: a pan must swallow the event before the canvas paints.
@@ -150,5 +186,5 @@ export function initCanvas() {
   board.addEventListener("pointercancel", endPan);
   addEventListener("blur", () => { spacePan = false; endPan(); showPan(); });
 
-  new ResizeObserver(draw).observe(board);
+  new ResizeObserver(() => { fitToBoard(); draw(); }).observe(board);
 }
