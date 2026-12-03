@@ -7,9 +7,15 @@ import (
 	"github.com/kimjungminn24/pixel-duet/internal/proto"
 )
 
+func setPaused(h *Hub, p bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.setPausedLocked(p)
+}
+
 func TestPausedDrawWaitsThenLearnsWhatChanged(t *testing.T) {
 	h := New(4, 2*time.Second)
-	h.setPaused(true)
+	setPaused(h, true)
 
 	type result struct {
 		ho proto.Handoff
@@ -22,7 +28,10 @@ func TestPausedDrawWaitsThenLearnsWhatChanged(t *testing.T) {
 	}()
 
 	time.Sleep(50 * time.Millisecond)
-	if _, err := h.applyDraw([]string{"set", "1", "1", "5"}, true); err != nil {
+	h.mu.Lock()
+	_, err := h.applyDrawLocked([]string{"set", "1", "1", "5"}, true)
+	h.mu.Unlock()
+	if err != nil {
 		t.Fatalf("applyDraw: %v", err)
 	}
 	h.addNote("make the eyes bigger")
@@ -33,7 +42,7 @@ func TestPausedDrawWaitsThenLearnsWhatChanged(t *testing.T) {
 	default:
 	}
 
-	h.setPaused(false)
+	setPaused(h, false)
 	r := <-got
 	if !r.ok {
 		t.Fatal("drawer gave up instead of resuming")
@@ -51,7 +60,7 @@ func TestPausedDrawWaitsThenLearnsWhatChanged(t *testing.T) {
 
 func TestPausedDrawGivesUpAfterMaxWait(t *testing.T) {
 	h := New(4, 100*time.Millisecond)
-	h.setPaused(true)
+	setPaused(h, true)
 	if _, ok := h.waitIfPaused(); ok {
 		t.Fatal("expected the drawer to give up while still paused")
 	}

@@ -137,7 +137,7 @@ func shadowStrokes(c *Canvas, r Rect, dx, dy, distance int, color uint8) []Strok
 // Existing bands are skipped, so repeated passes widen inward instead of stacking.
 func toneStrokes(c *Canvas, r Rect, dx, dy, width int, ramp []uint8) []Stroke {
 	r = r.Clip(c)
-	work := c.clone()
+	work := c.Clone()
 	outline := terminalOutlineMask(work, ramp)
 	isOutline := func(x, y int) bool { return work.in(x, y) && outline[y*work.W+x] }
 

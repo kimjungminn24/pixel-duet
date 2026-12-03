@@ -97,3 +97,36 @@ func TestRunLengthRowsWinOnFlatAreasAndLoseOnNoisyOnes(t *testing.T) {
 		t.Fatalf("runs %d chars, digits %d: digits should win on a checkerboard", len(runs), len(grid))
 	}
 }
+
+func TestDiffAppliedToTheOldCanvasGivesTheNew(t *testing.T) {
+	old := NewCanvas(8, 4)
+	old.Set(1, 1, 5)
+	cur := old.Clone()
+	cur.Set(2, 0, 9)
+	cur.Set(6, 0, 9)
+	cur.Set(1, 1, 0)
+	cur.Set(7, 3, 3)
+
+	runs := Diff(old, cur)
+	if len(runs) != 3 {
+		t.Fatalf("runs = %+v, want one per changed row", runs)
+	}
+	if r := runs[0]; r.X != 2 || r.Y != 0 || r.Digits() != "90009" {
+		t.Fatalf("first run = %+v %q, want the span from the first changed cell to the last", r, r.Digits())
+	}
+	old.Apply(runs)
+	if old.String() != cur.String() {
+		t.Fatalf("patched canvas:\n%swant:\n%s", old, cur)
+	}
+	if again := Diff(old, cur); again != nil {
+		t.Fatalf("equal canvases still differ: %+v", again)
+	}
+}
+
+func TestApplySkipsCellsOffTheCanvas(t *testing.T) {
+	c := NewCanvas(4, 4)
+	c.Apply([]Run{{X: 2, Y: 1, Cells: []uint8{7, 7, 7, 7}}, {X: 0, Y: 9, Cells: []uint8{7}}})
+	if got := c.Digits(Rect{}); got != "0000\n0077\n0000\n0000\n" {
+		t.Fatalf("canvas after an oversized patch:\n%s", got)
+	}
+}

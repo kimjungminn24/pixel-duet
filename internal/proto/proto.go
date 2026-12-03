@@ -12,7 +12,9 @@ import (
 
 // Wire format, one command or reply per line:
 //
-//	client -> server   hello [view]    view clients edit as a person; never held
+//	client -> server   hello [view] [quiet]
+//	                                   view clients edit as a person; never held
+//	                                   quiet clients get replies and what get asks for, no pushes
 //	                   set <x> <y> <c>
 //	                   stroke <c> <x>,<y> <x>,<y> ...
 //	                   fill <x> <y> <c>
@@ -27,6 +29,9 @@ import (
 //	server -> client   state <w> <h> <paused>
 //	                   <one digit per pixel, h lines>
 //	                   .
+//	                   patch <n>
+//	                   <x> <y> <digits>   (n lines: new cells rightward from x,y)
+//	                   .
 //	                   log <n>
 //	                   <who> <text>   (n lines)
 //	                   .
@@ -36,6 +41,7 @@ import (
 //	                   paused | err <Message>
 //
 // state, log, palette and speed are pushed on connect and on change.
+// A stroke is pushed as a patch against the last state whenever that is the shorter message.
 // edits/box describe what a view client changed while a drawer was held.
 // note carries every note queued since the last reply, joined with " / ".
 
@@ -48,6 +54,7 @@ type Kind int
 const (
 	MsgReply Kind = iota
 	MsgState
+	MsgPatch
 	MsgLog
 	MsgPalette
 	MsgSpeed
@@ -60,6 +67,7 @@ type Message struct {
 	Line    string
 	Canvas  *canvas.Canvas
 	Paused  bool
+	Runs    []canvas.Run
 	Entries []LogEntry
 	Palette []canvas.RGB
 	Delay   time.Duration
@@ -77,6 +85,9 @@ func ReadMessage(r *bufio.Reader) (Message, error) {
 	case strings.HasPrefix(m.Line, "state "):
 		m.Kind = MsgState
 		m.Canvas, m.Paused, err = ReadState(r, m.Line)
+	case strings.HasPrefix(m.Line, "patch "):
+		m.Kind = MsgPatch
+		m.Runs, err = ReadPatch(r, m.Line)
 	case strings.HasPrefix(m.Line, "log "):
 		m.Kind = MsgLog
 		m.Entries, err = ReadLog(r, m.Line)
@@ -163,6 +174,40 @@ func ReadState(r *bufio.Reader, header string) (*canvas.Canvas, bool, error) {
 		return nil, false, err
 	}
 	return c, p == 1, nil
+}
+
+func EncodePatch(runs []canvas.Run) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "patch %d\n", len(runs))
+	for _, r := range runs {
+		fmt.Fprintf(&b, "%d %d %s\n", r.X, r.Y, r.Digits())
+	}
+	b.WriteString(endMarker + "\n")
+	return b.String()
+}
+
+func ReadPatch(r *bufio.Reader, header string) ([]canvas.Run, error) {
+	var n int
+	if _, err := fmt.Sscanf(header, "patch %d", &n); err != nil {
+		return nil, fmt.Errorf("bad patch header %q: %w", header, err)
+	}
+	lines, err := readBody(r, n, "patch")
+	if err != nil {
+		return nil, err
+	}
+	runs := make([]canvas.Run, 0, n)
+	for _, line := range lines {
+		var run canvas.Run
+		var cells string
+		if _, err := fmt.Sscanf(line, "%d %d %s", &run.X, &run.Y, &cells); err != nil {
+			return nil, fmt.Errorf("bad patch row %q", line)
+		}
+		if run.Cells, err = canvas.ParseDigits(cells); err != nil {
+			return nil, fmt.Errorf("patch row %q: %w", line, err)
+		}
+		runs = append(runs, run)
+	}
+	return runs, nil
 }
 
 type LogEntry struct {
