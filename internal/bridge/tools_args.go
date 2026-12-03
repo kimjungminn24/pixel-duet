@@ -124,3 +124,15 @@ type scaffoldArgs struct {
 type checkpointArgs struct {
 	Name string `json:"name" jsonschema:"letters, digits, - and _; keeping under a name again replaces it"`
 }
+
+type addFrameArgs struct {
+	Blank bool `json:"blank,omitempty" jsonschema:"start the new frame empty instead of as a copy of the current one"`
+}
+
+type selectFrameArgs struct {
+	Index int `json:"index" jsonschema:"the frame to draw on, 1 for the first"`
+}
+
+type fpsArgs struct {
+	FPS int `json:"fps" jsonschema:"frames per second, 1 to 30"`
+}

@@ -36,6 +36,10 @@ func (b *bridge) getCanvas(ctx context.Context, req *mcp.CallToolRequest, in vie
 	text := fmt.Sprintf("canvas %dx%d  %s\n%s%s\n"+
 		"Judge shape and color from the picture below; for exact coordinates use read_pixels.\n",
 		c.W, c.H, state, zoom, mirror)
+	if film := b.conn.lastFilm(); film.Count > 1 {
+		text += fmt.Sprintf("This is frame %d of %d, played at %d fps; view_frames shows them all.\n",
+			film.Current, film.Count, film.FPS)
+	}
 	if b.viewer != "" {
 		text += fmt.Sprintf("The person watches at %s; mention it if they seem not to have it open.\n", b.viewer)
 	}
@@ -317,33 +321,49 @@ func (b *bridge) listSprites(ctx context.Context, req *mcp.CallToolRequest, in a
 	fmt.Fprintf(&text, "%d sprites in %s - view_sprite one to see it, stamp to place it:\n",
 		len(list), canvas.AbsPath(b.sprites))
 	for _, s := range list {
-		fmt.Fprintf(&text, "  %s  %dx%d\n", s.Name, s.W, s.H)
+		fmt.Fprintf(&text, "  %s  %dx%d", s.Name, s.W, s.H)
+		if s.Frames > 1 {
+			fmt.Fprintf(&text, "  %d frames", s.Frames)
+		}
+		text.WriteString("\n")
 	}
 	return textResult(text.String()), nil, nil
 }
 
 func (b *bridge) viewSprite(ctx context.Context, req *mcp.CallToolRequest, in spriteArgs) (*mcp.CallToolResult, any, error) {
-	s, err := canvas.LoadSprite(b.sprites, in.Name)
+	frames, err := canvas.LoadFrames(b.sprites, in.Name)
 	if err != nil {
 		return nil, nil, err
 	}
+	s := frames[0]
 	path, _ := canvas.SpritePath(b.sprites, in.Name)
+	if len(frames) > 1 {
+		text := fmt.Sprintf("sprite %s  %dx%d  %d frames, left to right  %s\nfirst frame:\n%s",
+			in.Name, s.W, s.H, len(frames), canvas.AbsPath(path), s)
+		return pictureResult(text, canvas.Strip(frames), canvas.Palette), nil, nil
+	}
 	text := fmt.Sprintf("sprite %s  %dx%d  %s\n%s", in.Name, s.W, s.H, canvas.AbsPath(path), s)
 	return pictureResult(text, s, canvas.Palette), nil, nil
 }
 
 func (b *bridge) saveSprite(ctx context.Context, req *mcp.CallToolRequest, in saveSpriteArgs) (*mcp.CallToolResult, any, error) {
-	c, _, _, err := b.conn.canvas()
+	frames, _, err := b.conn.reel()
 	if err != nil {
 		return nil, nil, err
 	}
-	s := canvas.Crop(c, in.rect())
-	path, err := canvas.SaveSprite(b.sprites, in.Name, s)
+	for i, c := range frames {
+		frames[i] = canvas.Crop(c, in.rect())
+	}
+	path, err := canvas.SaveFrames(b.sprites, in.Name, frames)
 	if err != nil {
 		return nil, nil, err
 	}
-	return textResult(fmt.Sprintf("saved %s (%dx%d) to %s - tell the person that path",
-		in.Name, s.W, s.H, path)), nil, nil
+	s, count := frames[0], ""
+	if len(frames) > 1 {
+		count = fmt.Sprintf(", %d frames", len(frames))
+	}
+	return textResult(fmt.Sprintf("saved %s (%dx%d%s) to %s - tell the person that path",
+		in.Name, s.W, s.H, count, path)), nil, nil
 }
 
 func (b *bridge) stamp(ctx context.Context, req *mcp.CallToolRequest, in stampArgs) (*mcp.CallToolResult, any, error) {
@@ -375,4 +395,63 @@ func (b *bridge) listen(ctx context.Context, req *mcp.CallToolRequest, in any) (
 			"out. Call listen again to keep waiting for them."), nil, nil
 	}
 	return textResult("THE PERSON SAYS: " + p.Note + "\nAnswer with say, then act on it."), nil, nil
+}
+
+// framed reports a frame command and says where the animation stands after it.
+func (b *bridge) framed(line string) (*mcp.CallToolResult, any, error) {
+	res, err := b.conn.cmd(line)
+	if err != nil {
+		return nil, nil, err
+	}
+	out, _, err := b.reportDraw(res)
+	if err != nil || res == "paused" {
+		return out, nil, err
+	}
+	if _, _, _, err := b.conn.canvas(); err != nil {
+		return nil, nil, err
+	}
+	film := b.conn.lastFilm()
+	out.Content = append(out.Content, &mcp.TextContent{Text: fmt.Sprintf(
+		"\nnow on frame %d of %d", film.Current, film.Count)})
+	return out, nil, nil
+}
+
+func (b *bridge) addFrame(ctx context.Context, req *mcp.CallToolRequest, in addFrameArgs) (*mcp.CallToolResult, any, error) {
+	if in.Blank {
+		return b.framed("frame add")
+	}
+	return b.framed("frame dup")
+}
+
+func (b *bridge) selectFrame(ctx context.Context, req *mcp.CallToolRequest, in selectFrameArgs) (*mcp.CallToolResult, any, error) {
+	return b.framed(fmt.Sprintf("frame go %d", in.Index))
+}
+
+func (b *bridge) deleteFrame(ctx context.Context, req *mcp.CallToolRequest, in any) (*mcp.CallToolResult, any, error) {
+	return b.framed("frame del")
+}
+
+func (b *bridge) setFPS(ctx context.Context, req *mcp.CallToolRequest, in fpsArgs) (*mcp.CallToolResult, any, error) {
+	res, err := b.conn.cmd(fmt.Sprintf("fps %d", in.FPS))
+	if err != nil {
+		return nil, nil, err
+	}
+	if msg, failed := strings.CutPrefix(res, "err "); failed {
+		return nil, nil, fmt.Errorf("%s", msg)
+	}
+	return textResult(fmt.Sprintf("the animation plays at %d fps", in.FPS)), nil, nil
+}
+
+func (b *bridge) viewFrames(ctx context.Context, req *mcp.CallToolRequest, in any) (*mcp.CallToolResult, any, error) {
+	frames, film, err := b.conn.reel()
+	if err != nil {
+		return nil, nil, err
+	}
+	_, _, pal, err := b.conn.canvas()
+	if err != nil {
+		return nil, nil, err
+	}
+	text := fmt.Sprintf("%d frames at %d fps, left to right and then down, a black line between them. "+
+		"You are on frame %d.\n", film.Count, film.FPS, film.Current)
+	return pictureResult(text, canvas.Strip(frames), pal), nil, nil
 }

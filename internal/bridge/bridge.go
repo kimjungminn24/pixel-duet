@@ -97,6 +97,18 @@ func (b *bridge) register(s *mcp.Server) {
 		"came out right."}, b.checkpoint)
 	mcp.AddTool(s, &mcp.Tool{Name: "restore", Description: "Bring the canvas back to a checkpoint. " +
 		"Everything drawn since goes, the person's strokes too, so say so before you do it."}, b.restore)
+	mcp.AddTool(s, &mcp.Tool{Name: "add_frame", Description: "Add an animation frame after the " +
+		"current one and move to it. It starts as a copy of the current frame, so you only redraw " +
+		"what moves; blank starts it empty. Every drawing tool works on the current frame."}, b.addFrame)
+	mcp.AddTool(s, &mcp.Tool{Name: "select_frame", Description: "Move to another frame, 1 for the " +
+		"first. The person's view follows."}, b.selectFrame)
+	mcp.AddTool(s, &mcp.Tool{Name: "delete_frame", Description: "Delete the current frame for " +
+		"good; undo does not bring it back. Never one the person drew on without asking."}, b.deleteFrame)
+	mcp.AddTool(s, &mcp.Tool{Name: "view_frames", Description: "Every frame side by side in one " +
+		"picture, in order, with the count and speed. The only way to judge motion: compare where " +
+		"a foot or a hand sits from one frame to the next."}, b.viewFrames)
+	mcp.AddTool(s, &mcp.Tool{Name: "set_fps", Description: "Set how fast the animation plays for " +
+		"the person and in an exported GIF."}, b.setFPS)
 	mcp.AddTool(s, &mcp.Tool{Name: "shade", Description: "Darken everything painted on the side " +
 		"facing away from the light, one step down the palette (green to dark green, blue to navy, " +
 		"orange to brown). Boundaries between two different fills are left alone, so a belly stays " +
@@ -116,7 +128,7 @@ func (b *bridge) register(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{Name: "view_sprite", Description: "One saved sprite, as a picture and " +
 		"as digits."}, b.viewSprite)
 	mcp.AddTool(s, &mcp.Tool{Name: "save_sprite", Description: "Save the canvas, or a region of it, " +
-		"to the gallery under a name."}, b.saveSprite)
+		"to the gallery under a name. An animation is saved with all its frames."}, b.saveSprite)
 	mcp.AddTool(s, &mcp.Tool{Name: "stamp", Description: "Place a saved sprite with its top-left " +
 		"corner at (x,y). Its empty pixels leave what is under them alone."}, b.stamp)
 	mcp.AddTool(s, &mcp.Tool{Name: "say", Description: "Show one short line in the log panel beside " +

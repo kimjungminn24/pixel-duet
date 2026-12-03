@@ -137,3 +137,48 @@ func TestCheckpointAndRestore(t *testing.T) {
 		t.Fatal("a checkpoint name with a space was accepted")
 	}
 }
+
+func TestFramesAreAddedSelectedViewedAndSaved(t *testing.T) {
+	b := connect(t, 16)
+	ctx := context.Background()
+
+	text(t)(b.drawRect(ctx, nil, rectArgs{Color: 5, X0: 2, Y0: 2, X1: 4, Y1: 4, Filled: true}))
+	if got := text(t)(b.addFrame(ctx, nil, addFrameArgs{})); !strings.Contains(got, "now on frame 2 of 2") {
+		t.Fatalf("add_frame said %q", got)
+	}
+	if got := painted(t, b); got != 9 {
+		t.Fatalf("the new frame has %d pixels, want a copy of the 9 before it", got)
+	}
+	text(t)(b.drawPixels(ctx, nil, strokeArgs{Color: 9, Points: []point{{X: 10, Y: 10}}}))
+	if got := text(t)(b.getCanvas(ctx, nil, viewArgs{})); !strings.Contains(got, "frame 2 of 2") {
+		t.Fatalf("get_canvas does not say which frame it shows:\n%s", got)
+	}
+	if got := text(t)(b.viewFrames(ctx, nil, nil)); !strings.Contains(got, "2 frames at 8 fps") {
+		t.Fatalf("view_frames said %q", got)
+	}
+	text(t)(b.setFPS(ctx, nil, fpsArgs{FPS: 12}))
+	if _, _, err := b.setFPS(ctx, nil, fpsArgs{FPS: 0}); err == nil {
+		t.Fatal("0 fps was accepted")
+	}
+
+	if got := text(t)(b.saveSprite(ctx, nil, saveSpriteArgs{Name: "hop"})); !strings.Contains(got, "2 frames") {
+		t.Fatalf("save_sprite said %q", got)
+	}
+	saved, err := canvas.LoadFrames(b.sprites, "hop")
+	if err != nil || len(saved) != 2 || saved[0].At(10, 10) != 0 || saved[1].At(10, 10) != 9 {
+		t.Fatalf("saved %d frames, %v", len(saved), err)
+	}
+	if got := text(t)(b.listSprites(ctx, nil, nil)); !strings.Contains(got, "hop  16x16  2 frames") {
+		t.Fatalf("list_sprites said %q", got)
+	}
+
+	if got := text(t)(b.selectFrame(ctx, nil, selectFrameArgs{Index: 1})); !strings.Contains(got, "now on frame 1 of 2") {
+		t.Fatalf("select_frame said %q", got)
+	}
+	if got := text(t)(b.deleteFrame(ctx, nil, nil)); !strings.Contains(got, "now on frame 1 of 1") {
+		t.Fatalf("delete_frame said %q", got)
+	}
+	if got := painted(t, b); got != 10 {
+		t.Fatalf("%d pixels on the frame left, want the 10 of what was frame 2", got)
+	}
+}

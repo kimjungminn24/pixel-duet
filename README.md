@@ -108,6 +108,7 @@ Notes queue up in order. The model answers in the same log with `say`.
 | Canvas | zoom slider, fit, pan H or Space+drag, pixel grid G, undo Ctrl+Z, size 32/64/128 |
 | Palette | 32 DB32 slots; edit a slot and every pixel using it changes |
 | Model | play/pause, a speed slider that adds up to 3s between strokes |
+| Animation | frame strip, duplicate or blank frame, onion skin, play at 1 to 30 fps, export as GIF or a sprite sheet PNG |
 | Save | to the server's gallery folder, or to a folder you pick (Chrome, Edge) |
 | Language | Korean or English, following the browser; a header button switches; `?lang=en` forces one |
 
@@ -122,6 +123,9 @@ Notes queue up in order. The model answers in the same log with `say`.
   the facing the person chose.
 - `undo`, `checkpoint`, `restore`: take back the last drawing call, or
   return to a named point.
+- `add_frame`, `select_frame`, `delete_frame`, `view_frames`, `set_fps`:
+  animation. A new frame starts as a copy, and `view_frames` shows
+  them all side by side.
 - `shade`, `highlight`, `outline`, `dither`: finishing passes on what
   is already painted.
 - `list_sprites`, `view_sprite`, `save_sprite`, `stamp`: a gallery of

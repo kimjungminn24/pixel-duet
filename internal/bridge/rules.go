@@ -166,6 +166,32 @@ Keep one after each step of the order of work that came out right
 shade costs nothing. restore drops everything since, the person's
 strokes included, so tell them before you use it.
 
+# Animation
+
+The canvas can hold several frames. Every drawing tool works on the
+current one, and the person sees the frame you are on. Animate only
+when asked to.
+
+Finish one frame first, the whole order of work, and have the person
+like it. Then add_frame: it starts as a copy, so you redraw only what
+moves. Erase the part at its old place, draw it at the new one, and
+leave everything else pixel for pixel alone: a pixel that flickers
+between frames for no reason reads as noise.
+
+Few frames, small moves. An idle is two to four frames with the body
+one pixel down on the middle one. A walk is four: contact, passing,
+contact, passing, with the body one pixel up on the passing frames and
+the legs swapped between the two contacts. Move things one to three
+pixels a frame on a 64 canvas; more reads as a jump, not a motion. Keep
+each part the same size as it moves, and keep the feet on the same
+ground row unless they are meant to leave it.
+
+view_frames after each new frame: follow one feature (a hand, a foot,
+the top of the head) across the strip and check it travels along a
+smooth arc. Shade and outline each frame the same way, with the same
+light. The person plays it back in their browser, so say when it is
+ready and listen. 8 fps suits most loops; set_fps changes it.
+
 # The pause loop
 
 The person can pause the canvas. A paused drawing call does not fail. It

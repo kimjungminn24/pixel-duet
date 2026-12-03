@@ -93,6 +93,7 @@ MCP 없이도 TCP 소켓을 열 수 있는 것이면 무엇이든 그릴 수 있
 | 캔버스 | 배율 슬라이더, 맞춤, 이동 H 또는 Space+드래그, 격자 G, 되돌리기 Ctrl+Z, 크기 32/64/128 |
 | 팔레트 | DB32 32칸. 한 칸을 고치면 그 칸을 쓰는 픽셀이 모두 바뀝니다 |
 | 모델 | 재생/정지, 획 사이에 최대 3초를 더하는 속도 슬라이더 |
+| 애니메이션 | 프레임 목록, 복제 또는 빈 프레임 추가, 잔상, 1~30 fps 재생, GIF 또는 스프라이트 시트 PNG로 내보내기 |
 | 저장 | 서버의 갤러리 폴더, 또는 직접 고른 폴더(Chrome, Edge) |
 | 언어 | 브라우저 언어를 따라 한국어 또는 영어. 헤더 버튼으로 전환, `?lang=en`으로 고정 |
 
@@ -103,6 +104,7 @@ MCP 없이도 TCP 소켓을 열 수 있는 것이면 무엇이든 그릴 수 있
 - `draw_pixels`, `draw_line`, `draw_rect`, `draw_ellipse`, `fill_area`. 모두 `mirror`로 중심선 반대편에 반사를 그립니다.
 - `scaffold`: 사람이 고른 등신과 방향으로 서 있는 인물의 블록을 깝니다.
 - `undo`, `checkpoint`, `restore`: 마지막 그리기 호출을 되돌리거나 이름 붙인 시점으로 돌아갑니다.
+- `add_frame`, `select_frame`, `delete_frame`, `view_frames`, `set_fps`: 애니메이션. 새 프레임은 복사본으로 시작하고, `view_frames`는 모든 프레임을 나란히 보여줍니다.
 - `shade`, `highlight`, `outline`, `dither`: 이미 칠한 것에 대한 마무리 작업.
 - `list_sprites`, `view_sprite`, `save_sprite`, `stamp`: `sprites/`에 저장된 그리드 갤러리.
 - `say`, `listen`: 채팅.

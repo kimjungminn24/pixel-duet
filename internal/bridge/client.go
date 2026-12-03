@@ -17,6 +17,7 @@ type hubConn struct {
 	conn net.Conn
 	r    *bufio.Reader
 	w    *bufio.Writer
+	film proto.Film // as of the last canvas read
 }
 
 func (d *hubConn) ensure() error {
@@ -95,8 +96,36 @@ func (d *hubConn) canvas() (c *canvas.Canvas, paused bool, pal []canvas.RGB, err
 			if len(m.Palette) == len(canvas.Palette) {
 				pal = m.Palette
 			}
+		case proto.MsgFrames:
+			d.film = m.Film
 		case proto.MsgState:
 			return m.Canvas, m.Paused, pal, nil
 		}
 	}
+}
+
+// reel returns every frame of the animation.
+func (d *hubConn) reel() ([]*canvas.Canvas, proto.Film, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := d.ensure(); err != nil {
+		return nil, proto.Film{}, err
+	}
+	if err := d.send("reel"); err != nil {
+		d.drop()
+		return nil, proto.Film{}, err
+	}
+	frames, film, err := proto.AwaitReel(d.r)
+	if err != nil {
+		d.drop()
+		return nil, proto.Film{}, fmt.Errorf("lost the server mid-command: %w", err)
+	}
+	d.film = film
+	return frames, film, nil
+}
+
+func (d *hubConn) lastFilm() proto.Film {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.film
 }
