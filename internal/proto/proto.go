@@ -19,6 +19,11 @@ import (
 //	                   stroke <c> <x>,<y> <x>,<y> ...
 //	                   fill <x> <y> <c>
 //	                   clear | get | pause | resume
+//	                   frame add | dup | del | go <i>
+//	                                   add puts a blank frame after the current one, dup a copy;
+//	                                   both move to it. Frames are numbered from 1
+//	                   fps <n>         playback speed, for viewers and exports
+//	                   reel            answered with every frame
 //	                   undo [steps]    takes back the last changes; a drawer only its own
 //	                   mark <name>     keeps the canvas as a checkpoint
 //	                   restore <name>  brings a checkpoint back
@@ -35,6 +40,10 @@ import (
 //	                   patch <n>
 //	                   <x> <y> <digits>   (n lines: new cells rightward from x,y)
 //	                   .
+//	                   frames <count> <current> <fps>
+//	                   reel <count> <current> <fps> <w> <h>
+//	                   <one digit per pixel, count*h lines>
+//	                   .
 //	                   log <n>
 //	                   <who> <text>   (n lines)
 //	                   .
@@ -43,7 +52,8 @@ import (
 //	                   ok [changed=<n>] [waited=<d>] [edits=<n> box=<x0>,<y0>-<x1>,<y1>] [note=<text>]
 //	                   paused | err <Message>
 //
-// state, log, palette and speed are pushed on connect and on change.
+// state, frames, log, palette and speed are pushed on connect and on change.
+// state is always the current frame; the others travel only in a reel.
 // A stroke is pushed as a patch against the last state whenever that is the shorter message.
 // edits/box describe what a view client changed while a drawer was held.
 // note carries every note queued since the last reply, joined with " / ".
@@ -58,6 +68,8 @@ const (
 	MsgReply Kind = iota
 	MsgState
 	MsgPatch
+	MsgFrames
+	MsgReel
 	MsgLog
 	MsgPalette
 	MsgSpeed
@@ -71,6 +83,8 @@ type Message struct {
 	Canvas  *canvas.Canvas
 	Paused  bool
 	Runs    []canvas.Run
+	Film    Film
+	Frames  []*canvas.Canvas
 	Entries []LogEntry
 	Palette []canvas.RGB
 	Delay   time.Duration
@@ -91,6 +105,12 @@ func ReadMessage(r *bufio.Reader) (Message, error) {
 	case strings.HasPrefix(m.Line, "patch "):
 		m.Kind = MsgPatch
 		m.Runs, err = ReadPatch(r, m.Line)
+	case strings.HasPrefix(m.Line, "frames "):
+		m.Kind = MsgFrames
+		m.Film, err = ParseFrames(m.Line)
+	case strings.HasPrefix(m.Line, "reel "):
+		m.Kind = MsgReel
+		m.Frames, m.Film, err = ReadReel(r, m.Line)
 	case strings.HasPrefix(m.Line, "log "):
 		m.Kind = MsgLog
 		m.Entries, err = ReadLog(r, m.Line)
@@ -211,6 +231,69 @@ func ReadPatch(r *bufio.Reader, header string) ([]canvas.Run, error) {
 		runs = append(runs, run)
 	}
 	return runs, nil
+}
+
+// Film is where an animation stands: how many frames, which one is current (from 1), and its speed.
+type Film struct {
+	Count, Current, FPS int
+}
+
+func EncodeFrames(f Film) string {
+	return fmt.Sprintf("frames %d %d %d\n", f.Count, f.Current, f.FPS)
+}
+
+func ParseFrames(line string) (Film, error) {
+	var f Film
+	if _, err := fmt.Sscanf(line, "frames %d %d %d", &f.Count, &f.Current, &f.FPS); err != nil {
+		return f, fmt.Errorf("bad frames line %q: %w", line, err)
+	}
+	return f, nil
+}
+
+// EncodeReel wants at least one frame, all the same size.
+func EncodeReel(frames []*canvas.Canvas, f Film) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "reel %d %d %d %d %d\n", len(frames), f.Current, f.FPS, frames[0].W, frames[0].H)
+	for _, c := range frames {
+		b.WriteString(c.String())
+	}
+	b.WriteString(endMarker + "\n")
+	return b.String()
+}
+
+func ReadReel(r *bufio.Reader, header string) ([]*canvas.Canvas, Film, error) {
+	var f Film
+	var w, h int
+	if _, err := fmt.Sscanf(header, "reel %d %d %d %d %d", &f.Count, &f.Current, &f.FPS, &w, &h); err != nil {
+		return nil, f, fmt.Errorf("bad reel header %q: %w", header, err)
+	}
+	if f.Count < 1 || h < 1 {
+		return nil, f, fmt.Errorf("bad reel header %q", header)
+	}
+	rows, err := readBody(r, f.Count*h, "reel")
+	if err != nil {
+		return nil, f, err
+	}
+	frames := make([]*canvas.Canvas, f.Count)
+	for i := range frames {
+		if frames[i], err = canvas.ParseGrid(strings.Join(rows[i*h:(i+1)*h], "\n") + "\n"); err != nil {
+			return nil, f, err
+		}
+	}
+	return frames, f, nil
+}
+
+// AwaitReel skips everything until a reel.
+func AwaitReel(r *bufio.Reader) ([]*canvas.Canvas, Film, error) {
+	for {
+		m, err := ReadMessage(r)
+		if err != nil {
+			return nil, Film{}, err
+		}
+		if m.Kind == MsgReel {
+			return m.Frames, m.Film, nil
+		}
+	}
 }
 
 type LogEntry struct {

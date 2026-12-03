@@ -201,7 +201,7 @@ func (h *Hub) handle(c *client, line string) {
 				return "", err
 			}
 			h.resizeLocked(n)
-			return h.stateLocked(), nil
+			return proto.EncodeFrames(h.filmLocked()) + h.stateLocked(), nil
 		})
 	case "setcolor":
 		// The state follows the palette so every viewer repaints with it.
@@ -221,6 +221,15 @@ func (h *Hub) handle(c *client, line string) {
 			h.delay = max(0, min(d, maxDelay))
 			return proto.EncodeSpeed(h.delay), nil
 		})
+	case "fps":
+		h.commit(c, func() (string, error) {
+			err := h.setFPSLocked(args)
+			return proto.EncodeFrames(h.filmLocked()), err
+		})
+	case "reel":
+		h.mu.Lock()
+		c.send(h.reelLocked())
+		h.mu.Unlock()
 	case "mark":
 		h.commit(c, func() (string, error) {
 			if len(args) != 1 {
@@ -228,7 +237,7 @@ func (h *Hub) handle(c *client, line string) {
 			}
 			return "", h.markLocked(args[0])
 		})
-	case "set", "stroke", "fill", "clear", "undo", "restore":
+	case "set", "stroke", "fill", "clear", "undo", "restore", "frame":
 		h.handleDraw(c, fields)
 	default:
 		c.reply("err unknown command")

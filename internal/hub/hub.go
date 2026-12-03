@@ -3,6 +3,7 @@ package hub
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,8 +15,15 @@ import (
 
 // Hub owns the canvas and everything shared between clients, under one lock.
 type Hub struct {
-	mu       sync.Mutex
-	canvas   *canvas.Canvas
+	mu     sync.Mutex
+	canvas *canvas.Canvas // the current frame, and the only one drawing touches
+
+	// frames holds every frame in order; its entry for the current one is stale until syncLocked.
+	frames []frame
+	cur    int
+	nextID int
+	fps    int
+
 	paused   bool
 	resumeCh chan struct{} // closed on resume
 	maxWait  time.Duration
@@ -53,17 +61,34 @@ const (
 	marksMax   = 32
 )
 
-// step is the canvas as it was before one change, and whether a person made that change.
+const (
+	maxFrames  = 64
+	defaultFPS = 8
+	maxFPS     = 30
+)
+
+// frame keeps an id beside its canvas so history can tell frames apart after they are added and deleted.
+type frame struct {
+	id     int
+	canvas *canvas.Canvas
+}
+
+// step is one frame as it was before one change, and whether a person made that change.
 type step struct {
 	before *canvas.Canvas
+	frame  int
 	view   bool
 }
 
 var markNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,32}$`)
 
 func New(size int, maxWait time.Duration) *Hub {
+	first := canvas.NewCanvas(size, size)
 	return &Hub{
-		canvas:   canvas.NewCanvas(size, size),
+		canvas:   first,
+		frames:   []frame{{0, first}},
+		nextID:   1,
+		fps:      defaultFPS,
 		resumeCh: make(chan struct{}),
 		noteCh:   make(chan struct{}),
 		editBox:  canvas.EmptyBox(),
@@ -140,6 +165,7 @@ func (h *Hub) greet(c *client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c.send(proto.EncodePalette(h.palette))
+	c.send(proto.EncodeFrames(h.filmLocked()))
 	c.send(h.stateLocked())
 	c.send(proto.EncodeLog(h.log))
 	c.send(proto.EncodeSpeed(h.delay))
@@ -258,6 +284,16 @@ func (h *Hub) draw(c *client, fields []string, ho proto.Handoff) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	before := h.canvas.Clone()
+	if fields[0] == "frame" {
+		if err := h.frameLocked(fields[1:]); err != nil {
+			c.fail(err)
+			return
+		}
+		c.reply(proto.OKLine(0, ho))
+		// Viewers already hold the frame left behind, so the one arrived at goes out as a patch too.
+		h.broadcastLocked(h.canvasPushLocked(before) + proto.EncodeFrames(h.filmLocked()))
+		return
+	}
 	n, err := h.applyDrawLocked(fields, c.view)
 	if err != nil {
 		c.fail(err)
@@ -269,7 +305,7 @@ func (h *Hub) draw(c *client, fields []string, ho proto.Handoff) {
 		return
 	}
 	if fields[0] != "undo" {
-		h.history = append(h.history, step{before, c.view})
+		h.history = append(h.history, step{before, h.frames[h.cur].id, c.view})
 		if len(h.history) > historyMax {
 			h.history = h.history[len(h.history)-historyMax:]
 		}
@@ -277,11 +313,84 @@ func (h *Hub) draw(c *client, fields []string, ho proto.Handoff) {
 	h.broadcastLocked(push)
 }
 
-// resizeLocked starts over on a blank canvas; palette, log and pause carry on.
+// resizeLocked starts over on one blank frame; palette, log and pause carry on.
 func (h *Hub) resizeLocked(n int) {
 	h.canvas = canvas.NewCanvas(n, n)
+	h.frames, h.cur = []frame{{h.nextID, h.canvas}}, 0
+	h.nextID++
 	h.history = nil
 	clear(h.marks)
+}
+
+func (h *Hub) filmLocked() proto.Film {
+	return proto.Film{Count: len(h.frames), Current: h.cur + 1, FPS: h.fps}
+}
+
+// syncLocked files the canvas being drawn on back into frames.
+func (h *Hub) syncLocked() {
+	h.frames[h.cur].canvas = h.canvas
+}
+
+func (h *Hub) reelLocked() string {
+	h.syncLocked()
+	all := make([]*canvas.Canvas, len(h.frames))
+	for i, f := range h.frames {
+		all[i] = f.canvas
+	}
+	return proto.EncodeReel(all, h.filmLocked())
+}
+
+func (h *Hub) insertFrameLocked(c *canvas.Canvas) error {
+	if len(h.frames) >= maxFrames {
+		return fmt.Errorf("an animation holds at most %d frames", maxFrames)
+	}
+	h.cur++
+	h.frames = slices.Insert(h.frames, h.cur, frame{h.nextID, c})
+	h.nextID++
+	h.canvas = c
+	return nil
+}
+
+// frameLocked adds, copies, deletes or selects a frame. None of it can be undone.
+func (h *Hub) frameLocked(args []string) error {
+	usage := fmt.Errorf("usage: frame add | dup | del | go <i>")
+	if len(args) == 0 {
+		return usage
+	}
+	h.syncLocked()
+	switch {
+	case args[0] == "add" && len(args) == 1:
+		return h.insertFrameLocked(canvas.NewCanvas(h.canvas.W, h.canvas.H))
+	case args[0] == "dup" && len(args) == 1:
+		return h.insertFrameLocked(h.canvas.Clone())
+	case args[0] == "del" && len(args) == 1:
+		if len(h.frames) == 1 {
+			return fmt.Errorf("the last frame cannot be deleted; clear it instead")
+		}
+		gone := h.frames[h.cur].id
+		h.frames = slices.Delete(h.frames, h.cur, h.cur+1)
+		h.history = slices.DeleteFunc(h.history, func(s step) bool { return s.frame == gone })
+		h.cur = max(0, h.cur-1)
+	case args[0] == "go" && len(args) == 2:
+		i, err := strconv.Atoi(args[1])
+		if err != nil || i < 1 || i > len(h.frames) {
+			return fmt.Errorf("there is no frame %s; frames run from 1 to %d", args[1], len(h.frames))
+		}
+		h.cur = i - 1
+	default:
+		return usage
+	}
+	h.canvas = h.frames[h.cur].canvas
+	return nil
+}
+
+func (h *Hub) setFPSLocked(args []string) error {
+	n, err := strconv.Atoi(strings.Join(args, " "))
+	if err != nil || n < 1 || n > maxFPS {
+		return fmt.Errorf("usage: fps <n>, 1 to %d", maxFPS)
+	}
+	h.fps = n
+	return nil
 }
 
 func (h *Hub) markLocked(name string) error {
@@ -302,6 +411,11 @@ func (h *Hub) undoLocked(steps int, fromView bool) (*canvas.Canvas, error) {
 		return nil, fmt.Errorf("nothing to undo")
 	}
 	first := len(h.history) - min(steps, len(h.history))
+	for _, s := range h.history[first:] {
+		if s.frame != h.frames[h.cur].id {
+			return nil, fmt.Errorf("the last change was on another frame; go to that frame to undo it")
+		}
+	}
 	if !fromView {
 		for _, s := range h.history[first:] {
 			if s.view {
