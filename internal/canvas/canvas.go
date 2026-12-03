@@ -248,6 +248,18 @@ func Diff(old, cur *Canvas) []Run {
 	return runs
 }
 
+// Changed counts the cells where cur differs from old, and boxes them. Sizes must match.
+func Changed(old, cur *Canvas) (int, Box) {
+	n, box := 0, EmptyBox()
+	for i, col := range cur.Cells {
+		if old.Cells[i] != col {
+			n++
+			box.Add(i%cur.W, i/cur.W)
+		}
+	}
+	return n, box
+}
+
 // Apply writes runs onto the canvas; cells that fall outside it are skipped.
 func (c *Canvas) Apply(runs []Run) {
 	for _, r := range runs {
