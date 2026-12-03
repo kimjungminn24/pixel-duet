@@ -22,9 +22,14 @@ export const state = {
   tool: "pen",
   gridOn: false,
   preview: null,                   // {color, pts} while dragging a shape
+  frames: [],                      // cells of every frame; the entry for the current one is stale, use frameCells
+  frameCur: 0,                     // index into frames of the frame being drawn on
+  fps: 8,
+  onion: false,
+  playing: -1,                     // frame shown by the preview, or -1 when it is stopped
 };
 
-export function setGrid(w, h, grid) {
+export function cellsOf(w, h, grid) {
   const cells = new Uint8Array(w * h);
   const rows = grid.split("\n");
   for (let y = 0; y < h; y++) {
@@ -33,20 +38,34 @@ export function setGrid(w, h, grid) {
       cells[y * w + x] = Math.max(0, DIGITS.indexOf(row[x] || "0"));
     }
   }
+  return cells;
+}
+
+// The live cells for the frame being drawn on, the fetched copy for any other.
+export function frameCells(i) {
+  return i === state.frameCur ? state.cells : state.frames[i];
+}
+
+export function setGrid(w, h, grid) {
   state.w = w;
   state.h = h;
-  state.cells = cells;
+  state.cells = cellsOf(w, h, grid);
   state.loaded = true;
 }
 
-// The canvas as digit rows, the form sprite files are saved in.
-export function gridText() {
+function digitRows(cells) {
   let text = "";
   for (let y = 0; y < state.h; y++) {
-    for (let x = 0; x < state.w; x++) text += DIGITS[state.cells[y * state.w + x]];
+    for (let x = 0; x < state.w; x++) text += DIGITS[cells[y * state.w + x]];
     text += "\n";
   }
   return text;
+}
+
+// Every frame as digit rows with a blank line between frames, the form sprite files are saved in.
+export function filmText() {
+  const count = Math.max(1, state.frames.length);
+  return Array.from({ length: count }, (_, i) => digitRows(frameCells(i) ?? state.cells)).join("\n");
 }
 
 // A patch from the server: each run is digits going right from x,y.

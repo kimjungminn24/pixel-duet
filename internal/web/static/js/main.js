@@ -6,6 +6,7 @@ import { initPalette, setPalette, renderPalette } from "./palette.js";
 import { initChat, renderLog } from "./chat.js";
 import { initSave } from "./save.js";
 import { initKeyboard } from "./keyboard.js";
+import { initFrames, showFrames, touchFrame, repaintFrames, relabelFrames } from "./frames.js";
 import { t, applyTranslations, onLanguageChange, toggleLang } from "./i18n.js";
 
 const $ = (id) => document.getElementById(id);
@@ -40,6 +41,7 @@ function showState(m) {
   playBtn.setAttribute("aria-pressed", !m.paused);
   showLabels();
   draw();
+  touchFrame();
 }
 
 function showConnection(isLive) {
@@ -73,6 +75,7 @@ function initLanguage() {
     applyTranslations();
     showLabels();
     renderPalette();
+    relabelFrames();
   });
 }
 
@@ -85,13 +88,15 @@ initSave();
 initKeyboard();
 initPlayback();
 initCanvasControls();
+initFrames();
 showLabels();
 
 connect({
   state: showState,
-  patch: (m) => { applyRuns(m.runs); draw(); },
+  patch: (m) => { applyRuns(m.runs); draw(); touchFrame(); },
+  frames: showFrames,
   log: (m) => renderLog(m.entries),
-  palette: (m) => setPalette(m.colors),
+  palette: (m) => { setPalette(m.colors); repaintFrames(); },
   speed: (m) => { speed.value = m.ms; speedLabel.textContent = describeSpeed(m.ms); },
   open: () => showConnection(true),
   error: () => showConnection(false),

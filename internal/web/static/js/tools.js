@@ -91,6 +91,8 @@ function shapePreview(color, x1, y1) {
 
 function onPointerDown(ev) {
   if (ev.button !== 0 && ev.button !== 2) return;
+  // The preview shows other frames, so a stroke would land somewhere the person is not looking.
+  if (state.playing >= 0) return;
   const cell = cellOf(ev);
   if (!cell) return;
   cv.setPointerCapture(ev.pointerId);

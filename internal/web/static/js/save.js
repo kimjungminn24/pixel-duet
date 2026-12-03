@@ -1,4 +1,4 @@
-import { state, gridText, SPRITE_NAME } from "./state.js";
+import { state, filmText, SPRITE_NAME } from "./state.js";
 import { galleryPath, saveToGallery } from "./api.js";
 import { showStatus } from "./status.js";
 import { t } from "./i18n.js";
@@ -45,7 +45,7 @@ async function saveToFolder(name) {
   const file = await folderHandle.getFileHandle(fileName, { create: true });
   const writer = await file.createWritable();
   try {
-    await writer.write(gridText());
+    await writer.write(filmText());
     await writer.close();
   } catch (e) {
     await writer.abort().catch(() => {});

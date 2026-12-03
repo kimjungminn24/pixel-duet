@@ -102,6 +102,20 @@
     </div>
   </div>
 
+  <div class="timeline" role="group" data-i18n-aria="frames.aria" aria-label="애니메이션 프레임">
+    <button id="framePlay" aria-pressed="false" data-i18n="frames.play" data-i18n-title="frames.play.title" title="애니메이션 미리보기">▶ 재생</button>
+    <div id="frameStrip"></div>
+    <div class="timeline-actions">
+      <button id="frameDup" data-i18n="frames.dup" data-i18n-title="frames.dup.title" title="현재 프레임을 복제해 뒤에 추가">복제</button>
+      <button id="frameAdd" data-i18n="frames.add" data-i18n-title="frames.add.title" title="현재 프레임 뒤에 빈 프레임 추가">+ 빈 프레임</button>
+      <button id="frameDel" data-i18n="frames.del" data-i18n-title="frames.del.title" title="현재 프레임 삭제">삭제</button>
+      <button id="onion" aria-pressed="false" data-i18n="frames.onion" data-i18n-title="frames.onion.title" title="이전 프레임을 흐리게 겹쳐 보기">잔상</button>
+      <label class="fps-field"><span data-i18n="frames.fps">FPS</span><input id="fps" type="number" min="1" max="30" value="8" data-i18n-aria="frames.fps.aria" aria-label="초당 프레임 수"></label>
+      <a class="button" href="export.gif" download="pixelduet.gif" data-i18n="frames.gif" data-i18n-title="frames.gif.title" title="애니메이션을 GIF로 내려받기">GIF</a>
+      <a class="button" href="sheet.png" download="pixelduet-sheet.png" data-i18n="frames.sheet" data-i18n-title="frames.sheet.title" title="모든 프레임을 한 줄 PNG로 내려받기">시트</a>
+    </div>
+  </div>
+
   <div class="workspace-bottom">
     <label class="field"><span data-i18n="size">캔버스 크기</span>
       <select id="size" data-i18n-title="size.title" title="크기를 바꾸면 새 캔버스를 시작합니다">

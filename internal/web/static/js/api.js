@@ -68,6 +68,12 @@ export function connect(on) {
   return es;
 }
 
+export async function fetchFrames() {
+  const res = await fetch("/frames");
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
 export async function galleryPath() {
   const res = await fetch("/gallery");
   if (!res.ok) throw new Error(t("gallery.failed"));

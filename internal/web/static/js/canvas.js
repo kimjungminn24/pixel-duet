@@ -1,4 +1,4 @@
-import { state, CHECKER } from "./state.js";
+import { state, frameCells, CHECKER } from "./state.js";
 
 export const cv = document.getElementById("cv");
 const ctx = cv.getContext("2d");
@@ -53,8 +53,38 @@ export function draw() {
   frame ||= requestAnimationFrame(() => { frame = 0; paint(); });
 }
 
+// How strongly the previous frame shows through the empty pixels of this one.
+const ONION = 0.35;
+
+// Mixes two packed colors channel by channel.
+function mixed(over, under, amount) {
+  let out = 0xff000000;
+  for (const shift of [0, 8, 16]) {
+    const a = over >>> shift & 0xff, b = under >>> shift & 0xff;
+    out |= Math.round(a * amount + b * (1 - amount)) << shift;
+  }
+  return out >>> 0;
+}
+
+// Fills pixels, one per cell, with ghost showing faintly wherever cells is empty.
+export function fillPixels(pixels, cells, ghost, w, h, palette) {
+  const colors = palette.map((c) => (c ? packed(c) : 0));
+  const checker = CHECKER.map(packed);
+  for (let y = 0, k = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, k++) {
+      const empty = checker[((x >> 1) + (y >> 1)) % 2];
+      const i = cells[k];
+      pixels[k] = i > 0 ? colors[i] : ghost?.[k] > 0 ? mixed(colors[ghost[k]], empty, ONION) : empty;
+    }
+  }
+}
+
 function paint() {
-  const { w, h, cells, palette, preview } = state;
+  const { w, h, palette } = state;
+  const playing = state.playing >= 0;
+  const cells = (playing && frameCells(state.playing)) || state.cells;
+  const preview = playing ? null : state.preview;
+  const ghost = state.onion && !playing && state.frameCur > 0 ? state.frames[state.frameCur - 1] : null;
   if (laidOut !== w + "x" + h) {
     laidOut = w + "x" + h;
     fitToBoard();
@@ -71,14 +101,7 @@ function paint() {
     image = cellsCtx.createImageData(w, h);
     pixels = new Uint32Array(image.data.buffer);
   }
-  const colors = palette.map((c) => (c ? packed(c) : 0));
-  const checker = CHECKER.map(packed);
-  for (let y = 0, k = 0; y < h; y++) {
-    for (let x = 0; x < w; x++, k++) {
-      const i = cells[k];
-      pixels[k] = i > 0 ? colors[i] : checker[((x >> 1) + (y >> 1)) % 2];
-    }
-  }
+  fillPixels(pixels, cells, ghost?.length === cells.length ? ghost : null, w, h, palette);
   cellsCtx.putImageData(image, 0, 0);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(cellsCanvas, 0, 0, cv.width, cv.height);
