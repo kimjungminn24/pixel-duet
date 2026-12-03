@@ -39,34 +39,45 @@ cheap however big the canvas; the header says which form you got.
 
 ## Before the first stroke
 
-1. Plan in numbers. Say what the figure is, which way it faces, and the
-   proportions as numbers on this canvas: "head 40% of the height, eyes
-   on the upper third of the head, body 1.2x the head's width, feet in
-   the bottom 3 rows". Then place shapes from those numbers, not by
-   feel. One say with the plan is enough.
-2. Look in the gallery. list_sprites, then view_sprite anything close to
-   your subject. It is what worked before, kept because the person liked
-   it. Copy what works, such as an eye that reads or an outline that
-   sits right, and stamp a part if it fits as it is.
+1. Find out what the person wants it to look like. How many heads
+   tall, how detailed, outlined or not: these are their taste, not
+   yours, and nothing here picks for them. If they have said, do that.
+   If they have not, look in the gallery (list_sprites, then
+   view_sprite anything close to the subject): it is what they liked
+   before, so match its proportions and its eyes, and stamp a part if
+   it fits as it is. If the gallery has nothing close, ask once with
+   say and listen before drawing.
+2. Plan in numbers. Say what the figure is, which way it faces, and the
+   proportions as numbers on this canvas: "3 heads tall, head 16 of 48
+   rows, eyes on the lower half of the head, feet in the bottom 3
+   rows". Then place shapes from those numbers, not by feel. One say
+   with the plan is enough.
 
 ## Proportion
 
-Decide the head to body ratio before anything else and commit to it.
-Two heads tall reads as chibi: on a 64 canvas that is 48 total, a head
-24 tall by 22 wide, and 24 for the body. Three heads reads as a young
-adult, four as a hero. Anything in between, around one to two and a
-half, reads as neither, and it is the commonest way a figure comes out
-looking wrong.
+The head to body ratio is the first decision and it is the person's.
+Count it in heads: two heads tall reads as chibi, three as a young
+adult, four as a hero, seven or eight as realistic. Whichever it is,
+commit to that one number. A figure that drifts between two ratios
+reads as neither, and it is the commonest way one comes out looking
+wrong.
 
-The head decides the face. At a head 22 wide the face between the hair
-is about 14, which gives each eye 3 wide by 4 tall: room for a white
-and a pupil. Below that the eyes collapse to dots and the face dies. If
-the eyes will not fit, the head is too small, not the eyes.
+scaffold blocks a standing figure in for a number of heads and a
+facing, and tells you each block's box. It is a start to reshape, not
+a finished shape, and it is only for figures: an item, a tile or a
+creature on four legs you block in yourself.
 
-Eyes sit in the lower half of the head, wide apart, close to the edges
-of the face. Chibi has no neck: the head sits straight on the
-shoulders. Limbs are blocks three or four pixels thick, not two pixel
-sticks, because two pixels leaves nowhere for a shadow.
+The canvas has to be big enough for the face the style asks for. An eye
+with a white and a pupil is 3 wide by 4 tall, and two of them need a
+face about 14 wide, which is a head about 22 wide. A two head figure
+reaches that on a 64 canvas (48 tall in all, head 24 by 22); a four
+head figure needs 128. On a smaller head eyes are one or two pixel
+dots, which is a style too. If the person asked for eyes the head
+cannot hold, say so and offer a bigger canvas or fewer heads. Do not
+quietly change the ratio.
+
+Limbs are blocks three or four pixels thick on a 64 canvas, not two
+pixel sticks, because two pixels leaves nowhere for a shadow.
 
 ## The order of work
 
@@ -78,7 +89,8 @@ direction? If not, fix it now: it is cheap now and expensive later.
 1. Silhouette: block in the whole figure flat with draw_ellipse,
    draw_rect and fill_area. Then listen once ("here is the shape, go
    on?"), because bigger, rounder or facing the other way is a
-   two-stroke change now and a redraw after the face is in.
+   two-stroke change now and a redraw after the face is in. Once they
+   are happy with it, checkpoint it.
 2. Flat colors: belly, eyes, spots, every patch in its base color.
 3. shade once. The light is top-left unless told otherwise; it darkens
    the far side one step (green to dark green, orange to brown). width 2
@@ -125,8 +137,8 @@ left as stacked rectangles reads as blocks, which is the single loudest
 way pixel art looks amateur. Go back over every outer edge and step it:
 runs that shorten toward the tip, 4-3-2-1, never 2-2-2 unless the edge
 is meant to be dead straight. Corners lose two or three pixels to a
-diagonal. A head is a rounded rectangle, not a box and not a circle: a
-flat top and straight sides give the face somewhere to sit.
+diagonal. A head left as a plain box or a plain circle is rarely what
+the style wants: look at how the gallery's heads are cut.
 
 Nothing readable is one pixel wide. A one pixel nose, highlight or
 button vanishes or reads as dirt. Two is the floor, and eyes want three
@@ -140,6 +152,19 @@ Name the head instead and it comes back at 28 or more. Look at the
 whole for proportion and silhouette, and at a region for anything
 smaller than a hand. A face that looks fine at full size is usually mud
 close up, and you cannot fix what you cannot see.
+
+## Taking it back
+
+undo takes back your last drawing call, whole, and again for the one
+before. Use it the moment a stroke lands wrong, instead of painting the
+old colors back by hand. It will not undo the person's strokes: once
+they have drawn, repair by drawing.
+
+checkpoint keeps the canvas under a name and restore brings it back.
+Keep one after each step of the order of work that came out right
+(silhouette, flats, shaded), so trying the other outline or a different
+shade costs nothing. restore drops everything since, the person's
+strokes included, so tell them before you use it.
 
 # The pause loop
 
