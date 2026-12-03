@@ -74,6 +74,37 @@ func (d *hubConn) cmd(line string) (res string, err error) {
 	return res, err
 }
 
+func (d *hubConn) reel() (frames []*canvas.Canvas, film proto.Film, err error) {
+	err = d.do(func() error {
+		if _, err := fmt.Fprintf(d.conn, "reel\n"); err != nil {
+			return err
+		}
+		frames, film, err = proto.AwaitReel(d.r)
+		return err
+	})
+	return frames, film, err
+}
+
+// palette returns the live colors, which precede the state a get is answered with.
+func (d *hubConn) palette() (pal []canvas.RGB, err error) {
+	err = d.do(func() error {
+		if _, err := fmt.Fprintf(d.conn, "get\n"); err != nil {
+			return err
+		}
+		for {
+			m, err := proto.ReadMessage(d.r)
+			if err != nil {
+				return err
+			}
+			if m.Kind == proto.MsgPalette {
+				pal = m.Palette
+				return nil
+			}
+		}
+	})
+	return pal, err
+}
+
 func (d *hubConn) state() (c *canvas.Canvas, paused bool, err error) {
 	err = d.do(func() error {
 		if _, err := fmt.Fprintf(d.conn, "get\n"); err != nil {

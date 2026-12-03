@@ -53,6 +53,19 @@ func Handler(addr, sprites string) http.Handler {
 	mux.HandleFunc("GET /snapshot", func(w http.ResponseWriter, r *http.Request) {
 		serveSnapshot(w, hub)
 	})
+	mux.HandleFunc("GET /frames", func(w http.ResponseWriter, r *http.Request) {
+		serveFrames(w, hub)
+	})
+	mux.HandleFunc("GET /export.gif", func(w http.ResponseWriter, r *http.Request) {
+		serveExport(w, hub, "image/gif", func(frames []*canvas.Canvas, pal []canvas.RGB, film proto.Film) ([]byte, error) {
+			return canvas.RenderGIF(frames, pal, exportScale(frames[0]), film.FPS)
+		})
+	})
+	mux.HandleFunc("GET /sheet.png", func(w http.ResponseWriter, r *http.Request) {
+		serveExport(w, hub, "image/png", func(frames []*canvas.Canvas, pal []canvas.RGB, film proto.Film) ([]byte, error) {
+			return canvas.RenderSheet(frames, pal, 1), nil
+		})
+	})
 	mux.HandleFunc("POST /cmd", func(w http.ResponseWriter, r *http.Request) {
 		serveCmd(w, r, hub)
 	})
@@ -94,6 +107,12 @@ type (
 		Type   string   `json:"type"`
 		Colors []string `json:"colors"` // "#rrggbb" per slot; slot 0 empty
 	}
+	framesEvent struct {
+		Type    string `json:"type"`
+		Count   int    `json:"count"`
+		Current int    `json:"current"` // from 1
+		FPS     int    `json:"fps"`
+	}
 	speedEvent struct {
 		Type string `json:"type"`
 		MS   int64  `json:"ms"`
@@ -110,6 +129,8 @@ func eventOf(m proto.Message) any {
 			runs[i] = patchRun{r.X, r.Y, r.Digits()}
 		}
 		return patchEvent{"patch", runs}
+	case proto.MsgFrames:
+		return framesEvent{"frames", m.Film.Count, m.Film.Current, m.Film.FPS}
 	case proto.MsgLog:
 		entries := make([]logMessage, len(m.Entries))
 		for i, e := range m.Entries {
@@ -184,6 +205,54 @@ func serveSnapshot(w http.ResponseWriter, hub *hubConn) {
 	}{c.W, c.H, paused, c.String()})
 }
 
+// serveFrames sends every frame, for the timeline, onion skin and playback.
+func serveFrames(w http.ResponseWriter, hub *hubConn) {
+	frames, film, err := hub.reel()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	grids := make([]string, len(frames))
+	for i, c := range frames {
+		grids[i] = c.String()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(struct {
+		W       int      `json:"w"`
+		H       int      `json:"h"`
+		Current int      `json:"current"`
+		FPS     int      `json:"fps"`
+		Frames  []string `json:"frames"`
+	}{frames[0].W, frames[0].H, film.Current, film.FPS, grids})
+}
+
+// exportScale keeps a GIF near 256px a side, big enough to see and small enough to share.
+func exportScale(c *canvas.Canvas) int {
+	return max(1, 256/max(c.W, c.H))
+}
+
+func serveExport(w http.ResponseWriter, hub *hubConn, mediaType string,
+	render func([]*canvas.Canvas, []canvas.RGB, proto.Film) ([]byte, error)) {
+	frames, film, err := hub.reel()
+	var pal []canvas.RGB
+	if err == nil {
+		pal, err = hub.palette()
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	data, err := render(frames, pal, film)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", mediaType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(data)
+}
+
 type saveRequest struct {
 	Name   string `json:"name"`
 	Folder string `json:"folder"` // empty for the server's gallery
@@ -222,14 +291,19 @@ func serveSave(w http.ResponseWriter, r *http.Request, hub *hubConn, sprites str
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	c, _, err := hub.state()
+	frames, _, err := hub.reel()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	path, err := canvas.SaveSprite(sprites, req.Name, c)
+	path, err := canvas.SaveFrames(sprites, req.Name, frames)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	c := frames[0]
+	if len(frames) > 1 {
+		fmt.Fprintf(w, "%dx%d, %d frames saved to %s", c.W, c.H, len(frames), path)
 		return
 	}
 	fmt.Fprintf(w, "%dx%d saved to %s", c.W, c.H, path)

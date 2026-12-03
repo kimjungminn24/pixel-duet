@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"image/gif"
 	"net"
 	"net/http"
 	"os"
@@ -113,5 +114,59 @@ func TestWebRejectsInvalidSavesAndCrossOriginWrites(t *testing.T) {
 		if res.Code != tc.want {
 			t.Errorf("%s origin %s: got %d, want %d", tc.path, tc.origin, res.Code, tc.want)
 		}
+	}
+}
+
+func TestAnimationIsServedSavedAndExported(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go hub.New(8, time.Second).Serve(ln)
+	folder := t.TempDir()
+	handler := Handler(ln.Addr().String(), folder)
+	call := func(method, path, body string) *webResponse {
+		req, _ := http.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		req.Header.Set("Origin", "http://localhost")
+		res := &webResponse{header: make(http.Header), Code: 200}
+		handler.ServeHTTP(res, req)
+		if res.Code != 200 {
+			t.Fatalf("%s %s: %d %s", method, path, res.Code, res.Body.String())
+		}
+		return res
+	}
+	for _, line := range []string{"set 1 1 5", "frame dup", "set 2 2 9", "fps 10"} {
+		call("POST", "/cmd", line)
+	}
+
+	var film struct {
+		W, H, Current, FPS int
+		Frames             []string
+	}
+	if err := json.Unmarshal(call("GET", "/frames", "").Body.Bytes(), &film); err != nil {
+		t.Fatal(err)
+	}
+	if len(film.Frames) != 2 || film.Current != 2 || film.FPS != 10 || film.W != 8 {
+		t.Fatalf("frames = %+v", film)
+	}
+	second, err := canvas.ParseGrid(film.Frames[1])
+	if err != nil || second.At(1, 1) != 5 || second.At(2, 2) != 9 {
+		t.Fatalf("second frame = %v, %v", second, err)
+	}
+
+	exported := call("GET", "/export.gif", "")
+	g, err := gif.DecodeAll(&exported.Body)
+	if err != nil || len(g.Image) != 2 || g.Delay[0] != 10 {
+		t.Fatalf("exported gif: %v", err)
+	}
+	if kind := call("GET", "/sheet.png", "").Header().Get("Content-Type"); kind != "image/png" {
+		t.Fatalf("sheet is served as %q", kind)
+	}
+
+	call("POST", "/save", "walk")
+	saved, err := canvas.LoadFrames(folder, "walk")
+	if err != nil || len(saved) != 2 || saved[1].At(2, 2) != 9 {
+		t.Fatalf("saved %d frames, %v", len(saved), err)
 	}
 }
