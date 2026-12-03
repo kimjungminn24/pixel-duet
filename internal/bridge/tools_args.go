@@ -115,3 +115,12 @@ type stampArgs struct {
 type sayArgs struct {
 	Text string `json:"text" jsonschema:"one short line to show beside the canvas"`
 }
+
+type scaffoldArgs struct {
+	Heads  float64 `json:"heads" jsonschema:"how many heads tall the figure is, 1 to 8, halves allowed: 2 is chibi, 3 a young adult, 4 a hero, 7 to 8 realistic. The person's choice; ask if they have not said"`
+	Facing string  `json:"facing,omitempty" jsonschema:"front (default), back, left, right, front-left, front-right, back-left or back-right"`
+}
+
+type checkpointArgs struct {
+	Name string `json:"name" jsonschema:"letters, digits, - and _; keeping under a name again replaces it"`
+}

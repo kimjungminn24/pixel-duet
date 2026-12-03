@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -15,6 +16,41 @@ type bridge struct {
 	viewer  string // viewer URL when this process started the servers
 	conn    *hubConn
 	sprites string
+
+	mu    sync.Mutex
+	calls []int // hub strokes each drawing tool call made, oldest first; what undo takes back
+}
+
+const callsMax = 100
+
+func (b *bridge) record(strokes int) {
+	if strokes == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, strokes)
+	if len(b.calls) > callsMax {
+		b.calls = b.calls[len(b.calls)-callsMax:]
+	}
+}
+
+// lastCall forgets the latest drawing call and returns its stroke count, or 1 when none is remembered.
+func (b *bridge) lastCall() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.calls) == 0 {
+		return 1
+	}
+	n := b.calls[len(b.calls)-1]
+	b.calls = b.calls[:len(b.calls)-1]
+	return n
+}
+
+func (b *bridge) forgetCalls() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = nil
 }
 
 // Run serves the MCP tools over stdio. viewer is the browser URL to mention, or empty.
@@ -49,6 +85,18 @@ func (b *bridge) register(s *mcp.Server) {
 		"canvas, and rx=ry=3 gives a 7 wide circle."}, b.drawEllipse)
 	mcp.AddTool(s, &mcp.Tool{Name: "fill_area", Description: "Flood fill from one pixel, replacing " +
 		"the connected patch of its color."}, b.fillArea)
+	mcp.AddTool(s, &mcp.Tool{Name: "scaffold", Description: "Block in a standing figure of the " +
+		"proportions the person chose: head, torso, legs and arms as flat grey blocks, centered and " +
+		"three quarters of the canvas tall. It is a starting silhouette to reshape and recolor, for " +
+		"an empty canvas; the reply gives each block's box. Not for things that are not figures."}, b.scaffold)
+	mcp.AddTool(s, &mcp.Tool{Name: "undo", Description: "Take back your last drawing tool call, " +
+		"whole: a shade or an outline comes off in one go. Call it again to go further back. It " +
+		"refuses once the person has drawn since, because their strokes are not yours to undo."}, b.undo)
+	mcp.AddTool(s, &mcp.Tool{Name: "checkpoint", Description: "Keep the canvas as it is now under " +
+		"a name, so restore can bring it back. Costs nothing; keep one after each step that " +
+		"came out right."}, b.checkpoint)
+	mcp.AddTool(s, &mcp.Tool{Name: "restore", Description: "Bring the canvas back to a checkpoint. " +
+		"Everything drawn since goes, the person's strokes too, so say so before you do it."}, b.restore)
 	mcp.AddTool(s, &mcp.Tool{Name: "shade", Description: "Darken everything painted on the side " +
 		"facing away from the light, one step down the palette (green to dark green, blue to navy, " +
 		"orange to brown). Boundaries between two different fills are left alone, so a belly stays " +
