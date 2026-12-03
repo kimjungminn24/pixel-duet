@@ -247,6 +247,11 @@ func serveCmd(w http.ResponseWriter, r *http.Request, hub *hubConn) {
 		http.Error(w, "empty command", http.StatusBadRequest)
 		return
 	}
+	// A second line would leave a second reply on the shared connection.
+	if strings.ContainsAny(line, "\r\n") {
+		http.Error(w, "one command per request", http.StatusBadRequest)
+		return
+	}
 	res, err := hub.cmd(line)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
