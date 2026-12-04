@@ -19,6 +19,9 @@ import (
 //	                   stroke <c> <x>,<y> <x>,<y> ...
 //	                   fill <x> <y> <c>
 //	                   clear | get | pause | resume
+//	                   undo [steps]    takes back the last changes; a drawer only its own
+//	                   mark <name>     keeps the canvas as a checkpoint
+//	                   restore <name>  brings a checkpoint back
 //	                   size <n>
 //	                   setcolor <i> <rrggbb>
 //	                   speed <ms>

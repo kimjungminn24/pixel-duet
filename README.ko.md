@@ -101,6 +101,8 @@ MCP 없이도 TCP 소켓을 열 수 있는 것이면 무엇이든 그릴 수 있
 - `get_canvas`: 캔버스 전체 또는 일부를 PNG로, 거울상과 다른 픽셀 수와 함께.
 - `read_pixels`: 영역을 숫자로, 더 짧으면 런렝스 행으로.
 - `draw_pixels`, `draw_line`, `draw_rect`, `draw_ellipse`, `fill_area`. 모두 `mirror`로 중심선 반대편에 반사를 그립니다.
+- `scaffold`: 사람이 고른 등신과 방향으로 서 있는 인물의 블록을 깝니다.
+- `undo`, `checkpoint`, `restore`: 마지막 그리기 호출을 되돌리거나 이름 붙인 시점으로 돌아갑니다.
 - `shade`, `highlight`, `outline`, `dither`: 이미 칠한 것에 대한 마무리 작업.
 - `list_sprites`, `view_sprite`, `save_sprite`, `stamp`: `sprites/`에 저장된 그리드 갤러리.
 - `say`, `listen`: 채팅.

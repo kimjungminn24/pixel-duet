@@ -195,13 +195,12 @@ func (h *Hub) handle(c *client, line string) {
 			return h.stateLocked(), nil
 		})
 	case "size":
-		// Starts over on a blank canvas; palette, log and pause carry on.
 		h.commit(c, func() (string, error) {
 			n, err := parseSize(args)
 			if err != nil {
 				return "", err
 			}
-			h.canvas = canvas.NewCanvas(n, n)
+			h.resizeLocked(n)
 			return h.stateLocked(), nil
 		})
 	case "setcolor":
@@ -222,7 +221,14 @@ func (h *Hub) handle(c *client, line string) {
 			h.delay = max(0, min(d, maxDelay))
 			return proto.EncodeSpeed(h.delay), nil
 		})
-	case "set", "stroke", "fill", "clear":
+	case "mark":
+		h.commit(c, func() (string, error) {
+			if len(args) != 1 {
+				return "", fmt.Errorf("usage: mark <name>")
+			}
+			return "", h.markLocked(args[0])
+		})
+	case "set", "stroke", "fill", "clear", "undo", "restore":
 		h.handleDraw(c, fields)
 	default:
 		c.reply("err unknown command")

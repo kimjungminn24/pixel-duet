@@ -87,7 +87,7 @@ func (b *bridge) fillArea(ctx context.Context, req *mcp.CallToolRequest, in fill
 	if err != nil {
 		return nil, nil, err
 	}
-	return b.reportDraw(res)
+	return b.drew(res)
 }
 
 func (b *bridge) clearCanvas(ctx context.Context, req *mcp.CallToolRequest, in any) (*mcp.CallToolResult, any, error) {
@@ -95,7 +95,7 @@ func (b *bridge) clearCanvas(ctx context.Context, req *mcp.CallToolRequest, in a
 	if err != nil {
 		return nil, nil, err
 	}
-	return b.reportDraw(res)
+	return b.drew(res)
 }
 
 func (b *bridge) paint(color int, pts [][2]int, mirror bool) (*mcp.CallToolResult, any, error) {
@@ -117,7 +117,95 @@ func (b *bridge) paint(color int, pts [][2]int, mirror bool) (*mcp.CallToolResul
 	if err != nil {
 		return nil, nil, err
 	}
+	return b.drew(res)
+}
+
+// changed reports whether a reply says the canvas is different now; only those strokes are in the hub's history.
+func changed(res string) bool {
+	return strings.HasPrefix(res, "ok") && proto.ParseReply(res).Changed > 0
+}
+
+// drew reports a one-stroke tool call and remembers it for undo.
+func (b *bridge) drew(res string) (*mcp.CallToolResult, any, error) {
+	if changed(res) {
+		b.record(1)
+	}
 	return b.reportDraw(res)
+}
+
+func (b *bridge) undo(ctx context.Context, req *mcp.CallToolRequest, in any) (*mcp.CallToolResult, any, error) {
+	strokes := b.lastCall()
+	res, err := b.conn.cmd(fmt.Sprintf("undo %d", strokes))
+	if err != nil {
+		return nil, nil, err
+	}
+	switch {
+	case res == "paused":
+		b.record(strokes)
+	case strings.HasPrefix(res, "err "):
+		// The hub's history no longer lines up with the calls remembered here.
+		b.forgetCalls()
+	}
+	return b.reportDraw(res)
+}
+
+func (b *bridge) checkpoint(ctx context.Context, req *mcp.CallToolRequest, in checkpointArgs) (*mcp.CallToolResult, any, error) {
+	res, err := b.conn.cmd("mark " + in.Name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if msg, failed := strings.CutPrefix(res, "err "); failed {
+		return nil, nil, fmt.Errorf("%s", msg)
+	}
+	return textResult(fmt.Sprintf("kept as %q; restore brings the canvas back to this", in.Name)), nil, nil
+}
+
+func (b *bridge) restore(ctx context.Context, req *mcp.CallToolRequest, in checkpointArgs) (*mcp.CallToolResult, any, error) {
+	res, err := b.conn.cmd("restore " + in.Name)
+	if err != nil {
+		return nil, nil, err
+	}
+	return b.drew(res)
+}
+
+func (b *bridge) scaffold(ctx context.Context, req *mcp.CallToolRequest, in scaffoldArgs) (*mcp.CallToolResult, any, error) {
+	if in.Heads == 0 {
+		return nil, nil, fmt.Errorf("heads is the person's choice: ask how many heads tall they want the figure, then pass it")
+	}
+	c, _, _, err := b.conn.canvas()
+	if err != nil {
+		return nil, nil, err
+	}
+	parts, strokes, err := canvas.FigureScaffold(c.W, c.H, in.Heads, in.Facing)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, _, err := b.finish("scaffolded", strokes)
+	if err != nil {
+		return nil, nil, err
+	}
+	res.Content = append(res.Content, &mcp.TextContent{Text: describeScaffold(parts)})
+	return res, nil, nil
+}
+
+// eyeRoom is the narrowest head that fits an eye with a white and a pupil, three wide by four tall.
+const eyeRoom = 22
+
+func describeScaffold(parts []canvas.Part) string {
+	var text strings.Builder
+	text.WriteString("blocks, as x0,y0-x1,y1 (fill_area one to recolor it, then reshape its edges):\n")
+	for _, p := range parts {
+		fmt.Fprintf(&text, "  %-9s %s  %dx%d\n", p.Name, p.Box, p.Box.X1-p.Box.X0+1, p.Box.Y1-p.Box.Y0+1)
+		if p.Name != "head" {
+			continue
+		}
+		if w := p.Box.X1 - p.Box.X0 + 1; w < eyeRoom {
+			fmt.Fprintf(&text, "  the head is %d wide: eyes will be one or two pixel dots. An eye with a white "+
+				"and a pupil needs a head about %d wide, so fewer heads or a bigger canvas if the "+
+				"person wants that.\n", w, eyeRoom)
+		}
+	}
+	return text.String()
 }
 
 func (b *bridge) outline(ctx context.Context, req *mcp.CallToolRequest, in outlineArgs) (*mcp.CallToolResult, any, error) {
@@ -191,20 +279,25 @@ func (b *bridge) light(name string) (dx, dy int, err error) {
 
 // A reply carrying edits or a note wins over the pixel count.
 func (b *bridge) finish(what string, strokes []canvas.Stroke) (*mcp.CallToolResult, any, error) {
-	total, held := 0, ""
+	total, held, landed := 0, "", 0
 	for _, s := range strokes {
 		res, err := b.conn.cmd(proto.EncodeStroke(s.Color, s.Pts))
 		if err != nil {
 			return nil, nil, err
 		}
 		if res == "paused" || strings.HasPrefix(res, "err ") {
+			b.record(landed)
 			return b.reportDraw(res)
 		}
 		if p := proto.ParseReply(res); p.Edits > 0 || p.HasNote {
 			held = res
 		}
+		if changed(res) {
+			landed++
+		}
 		total += len(s.Pts)
 	}
+	b.record(landed)
 	if held != "" {
 		return b.reportDraw(held)
 	}

@@ -118,6 +118,10 @@ Notes queue up in order. The model answers in the same log with `say`.
 - `read_pixels`: a region as digits, or as run-length rows when shorter.
 - `draw_pixels`, `draw_line`, `draw_rect`, `draw_ellipse`, `fill_area`,
   each with `mirror` to paint the reflection across the center line.
+- `scaffold`: blocks in a standing figure for the number of heads and
+  the facing the person chose.
+- `undo`, `checkpoint`, `restore`: take back the last drawing call, or
+  return to a named point.
 - `shade`, `highlight`, `outline`, `dither`: finishing passes on what
   is already painted.
 - `list_sprites`, `view_sprite`, `save_sprite`, `stamp`: a gallery of

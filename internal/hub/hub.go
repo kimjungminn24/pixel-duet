@@ -2,6 +2,7 @@ package hub
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,9 @@ type Hub struct {
 
 	log []proto.LogEntry
 
+	history []step                    // one per change, oldest first
+	marks   map[string]*canvas.Canvas // named checkpoints
+
 	palette []canvas.RGB
 	delay   time.Duration // gap between drawer strokes
 
@@ -44,6 +48,19 @@ const maxDelay = 3 * time.Second
 
 const logMax = 60
 
+const (
+	historyMax = 200
+	marksMax   = 32
+)
+
+// step is the canvas as it was before one change, and whether a person made that change.
+type step struct {
+	before *canvas.Canvas
+	view   bool
+}
+
+var markNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,32}$`)
+
 func New(size int, maxWait time.Duration) *Hub {
 	return &Hub{
 		canvas:   canvas.NewCanvas(size, size),
@@ -53,6 +70,7 @@ func New(size int, maxWait time.Duration) *Hub {
 		lastBox:  canvas.EmptyBox(),
 		maxWait:  maxWait,
 		clients:  make(map[*client]bool),
+		marks:    make(map[string]*canvas.Canvas),
 		palette:  append([]canvas.RGB(nil), canvas.Palette...),
 	}
 }
@@ -246,9 +264,54 @@ func (h *Hub) draw(c *client, fields []string, ho proto.Handoff) {
 		return
 	}
 	c.reply(proto.OKLine(n, ho))
-	if push := h.canvasPushLocked(before); push != "" {
-		h.broadcastLocked(push)
+	push := h.canvasPushLocked(before)
+	if push == "" {
+		return
 	}
+	if fields[0] != "undo" {
+		h.history = append(h.history, step{before, c.view})
+		if len(h.history) > historyMax {
+			h.history = h.history[len(h.history)-historyMax:]
+		}
+	}
+	h.broadcastLocked(push)
+}
+
+// resizeLocked starts over on a blank canvas; palette, log and pause carry on.
+func (h *Hub) resizeLocked(n int) {
+	h.canvas = canvas.NewCanvas(n, n)
+	h.history = nil
+	clear(h.marks)
+}
+
+func (h *Hub) markLocked(name string) error {
+	if !markNameRe.MatchString(name) {
+		return fmt.Errorf("checkpoint name %q: use letters, digits, - and _ only", name)
+	}
+	if _, known := h.marks[name]; !known && len(h.marks) >= marksMax {
+		return fmt.Errorf("there are already %d checkpoints; reuse a name", marksMax)
+	}
+	h.marks[name] = h.canvas.Clone()
+	return nil
+}
+
+// undoLocked takes the last steps changes off the history and returns the canvas from before them.
+// A drawer may only take back its own: what a person drew stays.
+func (h *Hub) undoLocked(steps int, fromView bool) (*canvas.Canvas, error) {
+	if len(h.history) == 0 {
+		return nil, fmt.Errorf("nothing to undo")
+	}
+	first := len(h.history) - min(steps, len(h.history))
+	if !fromView {
+		for _, s := range h.history[first:] {
+			if s.view {
+				return nil, fmt.Errorf("the person has drawn since, and their strokes are not yours to undo")
+			}
+		}
+	}
+	prev := h.history[first].before
+	h.history = h.history[:first]
+	return prev, nil
 }
 
 // applyDrawLocked returns the number of changed pixels.
@@ -289,7 +352,33 @@ func (h *Hub) applyDrawLocked(fields []string, fromView bool) (int, error) {
 			}
 		}
 	case "clear":
-		h.canvas.Clear()
+		blank := canvas.NewCanvas(h.canvas.W, h.canvas.H)
+		n, box = canvas.Changed(h.canvas, blank)
+		h.canvas = blank
+	case "undo":
+		steps := 1
+		if len(args) > 0 {
+			var err error
+			if steps, err = strconv.Atoi(args[0]); err != nil || steps < 1 || len(args) > 1 {
+				return 0, fmt.Errorf("usage: undo [steps]")
+			}
+		}
+		prev, err := h.undoLocked(steps, fromView)
+		if err != nil {
+			return 0, err
+		}
+		n, box = canvas.Changed(h.canvas, prev)
+		h.canvas = prev
+	case "restore":
+		if len(args) != 1 {
+			return 0, fmt.Errorf("usage: restore <name>")
+		}
+		mark, ok := h.marks[args[0]]
+		if !ok {
+			return 0, fmt.Errorf("no checkpoint named %q", args[0])
+		}
+		n, box = canvas.Changed(h.canvas, mark)
+		h.canvas = mark.Clone()
 	default:
 		return 0, fmt.Errorf("unknown command %q", cmd)
 	}
